@@ -48,6 +48,12 @@ POLICY_CONFIG = {
     'adaptive-wdl': {'hint': 'adaptive', 'winningTry': True},
     # M1: every hint plays for a win (stockfish.searchWinningHint), with the adaptive seconds
     'win': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True},
+    # M2 B: the same, with the computer's predicted replies (stockfish.predictReply, exploitBonus)
+    'exploit': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'predict': True},
+    # M2 opening choice: the same as 'win', steering toward positions the computer misjudges (misjudgeBonus)
+    'steer': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'steer': True},
+    # step C: the same as 'win', avoiding trades and drawish endings in level positions (keepPenalty)
+    'keep': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'keep': True},
 }
 POLICIES = tuple(POLICY_CONFIG)
 PROFILES = ('browser', 'desktop')
@@ -105,11 +111,11 @@ def tally(games):
 
 # --- openings
 
-def bookOpenings():
-    """The book's distinct first OPENING_PLIES plies, as lists of SAN."""
+def bookOpenings(plies=OPENING_PLIES):
+    """The book's distinct first `plies` plies, as lists of SAN."""
     found = []
     for line in chessAi.BOOK_LINES:
-        start = line.split()[:OPENING_PLIES]
+        start = line.split()[:plies]
         if start not in found:
             found.append(start)
     return found
@@ -119,6 +125,8 @@ def openingSuite(name):
     """[(id, [SAN, ...])]: the openings a match plays, each with both colours."""
     if name == 'book6':
         return [('b%02d' % i, line) for i, line in enumerate(bookOpenings())]
+    if name == 'book2':  # only the first move of each side: the rest of the opening is the hint's own choice
+        return [('o%02d' % i, line) for i, line in enumerate(bookOpenings(2))]
     if name == 'startpos':
         return [('start', [])]
     if name.startswith('file:'):
@@ -177,8 +185,11 @@ def setUpEngines(profile, hintThreads, budget, calibration, hintNps=None):
     give it the browser's speed (its WASM build is slower than the native one)."""
     stockfish.engine = stockfish.Engine(computerCommand(profile), threads=1)  # the computer: one thread, usual hash
     stockfish.hintEngine = stockfish.Engine([nativeExecutable()], channel='hint', hint=True, threads=hintThreads)
+    # the hint's model of the computer: the same engine and settings, its own process
+    stockfish.predictor = stockfish.Engine(computerCommand(profile), channel='predict', threads=1)
     if budget == 'nodes':
         stockfish.engine.nodesPerSecond = calibration['computer'][profile]
+        stockfish.predictor.nodesPerSecond = calibration['computer'][profile]
         stockfish.hintEngine.nodesPerSecond = hintNps or calibration['hint'][str(hintThreads)]
 
 
@@ -202,20 +213,69 @@ def outcome(gs, moves, history):
 
 
 async def hintMove(policy, gs, moves, history, scale):
-    """The hint's move under policy, with (seconds asked, score, whether a winning try was played)."""
+    """The hint's move under policy: {'move', 'seconds' (asked), 'score', 'tried' (a move other than Stockfish's best
+    was played), 'best' (Stockfish's best Move), 'wdl' (of the move played, per mille, or None), 'reason'}."""
     config = POLICY_CONFIG[policy]
     seconds = (5.0 if config['hint'] == 'fixed' else stockfish.hintSeconds(gs, moves)) * scale
     if config.get('winSeeking'):
-        found = await stockfish.searchWinningHint(gs, moves, seconds, history=history)
-        return found['move'], seconds, found['score'], found['reason'] not in ('best', 'draw')
+        found = await stockfish.searchWinningHint(gs, moves, seconds, history=history,
+                                                  opponent=IMPOSSIBLE if config.get('predict') or config.get('steer')
+                                                  else None, steer=bool(config.get('steer')),
+                                                  keep=bool(config.get('keep')))
+        return {'move': found['move'], 'seconds': seconds, 'score': found['score'], 'best': found['best'],
+                'wdl': found['wdl'], 'reason': found['reason'], 'tried': found['reason'] not in ('best', 'draw'),
+                'predicted': found.get('predicted'), 'trapBonus': found.get('trapBonus', 0),
+                'misjudgeBonus': found.get('misjudgeBonus', 0), 'keepPenalty': found.get('keepPenalty', 0)}
     score, move, _ = await stockfish.searchHintPosition(gs, moves, seconds, history=history)
-    tried = False
+    played = {'move': move, 'seconds': seconds, 'score': score, 'best': move, 'wdl': stockfish.hintEngine.lastWdl,
+              'reason': 'best', 'tried': False}
     if config['winningTry'] and stockfish.isDrawish(score):
         found = await stockfish.searchWinningTry(gs, gs.getValidMoves(), 5.0 * scale, history=history,
                                                  best=move, score=score)
         if found is not None:
-            move, tried = found['move'], True
-    return move, seconds, score, tried
+            played.update(move=found['move'], score=found['score'], wdl=found['wdl'], reason='try', tried=True)
+    return played
+
+
+EDGE, EDGE_GONE = 0.7, 0.2  # pawns: an edge the hint had, and the eval at which it counts as given back
+EVAL_CAP = 99.0  # a forced mate's score, as the trace keeps it
+
+
+def material(gs):
+    """(both sides' piece weight by stockfish.PIECE_WEIGHT, number of pawns) on gs's board."""
+    pawns = sum(1 for row in gs.board for square in row if square[1:] == 'p')
+    return stockfish.materialWeight(gs), pawns
+
+
+def capped(score):
+    return None if score is None else max(-EVAL_CAP, min(EVAL_CAP, round(score, 2)))
+
+
+def traceSummary(plies):
+    """Summary fields of a game's per-ply trace (see playGame): the hint's highest eval and the ply it came at, its
+    highest chance of winning (per mille), the first ply its eval fell back to EDGE_GONE after reaching EDGE (None:
+    it never had the edge or kept it), how many moves it played other than Stockfish's best, and the material left."""
+    hint = [p for p in plies if p['side'] == 'hint' and p['eval'] is not None]
+    peak = max(hint, key=lambda p: p['eval'], default=None)
+    lost, reached = None, False
+    for p in hint:
+        if p['eval'] >= EDGE:
+            reached = True
+        elif reached and p['eval'] <= EDGE_GONE and lost is None:
+            lost = p['ply']
+    wins = [p['wdl'][0] for p in hint if p.get('wdl')]
+    last = plies[-1] if plies else None
+    # the hint's predictions of the computer's reply, against the reply it played
+    predicted = [(p, plies[i + 1]) for i, p in enumerate(plies[:-1]) if p['side'] == 'hint' and p.get('predicted')]
+    return {'maxHintEval': peak['eval'] if peak else None, 'maxHintEvalPly': peak['ply'] if peak else None,
+            'maxWinPermille': max(wins, default=None), 'edgeLostPly': lost,
+            'notBest': sum(1 for p in plies if p['side'] == 'hint' and p['move'] != p.get('best')),
+            'materialAtEnd': last['material'] if last else None, 'pawnsAtEnd': last['pawns'] if last else None,
+            'predictions': len(predicted), 'predictionsRight': sum(1 for p, reply in predicted
+                                                                 if reply['move'] == p['predicted']),
+            'exploits': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'exploit'),
+            'steers': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'steer'),
+            'keeps': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'keep')}
 
 
 async def playGame(policy, opening, hintColor, scale, profile, budget, hintThreads, calibration, hintNps=None):
@@ -224,47 +284,83 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
     chessAi.LEVELS[IMPOSSIBLE] = (name, seconds * scale) + tuple(chessAi.LEVELS[IMPOSSIBLE][2:])
     if not (await stockfish.engine.ready(60) and await stockfish.hintEngine.ready(60)):
         raise SystemExit("Stockfish did not start")
+    if ((POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'))
+            and not await stockfish.predictor.ready(60)):
+        raise SystemExit("the predictor did not start")
     computerName = stockfish.engine.name
     gs = GameState()
     history = [gs.getPositionKey()]
-    sans, hintTimes, tries, hintScores = [], [], 0, []
+    sans, hintTimes, tries, hintScores, plies = [], [], 0, [], []
     for san in opening:
         moves = gs.getValidMoves()
         move = gs.findMoveBySan(san, moves)
         sans.append(gs.getSan(move, moves))
         gs.makeMove(move)
         history.append(gs.getPositionKey())
+    needed = [stockfish.engine, stockfish.hintEngine]
+    if POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'):
+        needed.append(stockfish.predictor)
     started = time.time()
     while True:
+        # an engine that stopped answering leaves its moves to a fallback (the hint's to the computer's own engine),
+        # which isn't the game being measured: no result, so --resume plays it again
+        if any(e.state != 'ready' for e in needed):
+            for e in (stockfish.engine, stockfish.hintEngine, stockfish.predictor):
+                e.close()
+            raise SystemExit("an engine stopped answering at ply %d: the game is not counted" % len(sans))
         moves = gs.getValidMoves()
         ended = outcome(gs, moves, history)
         if ended:
             break
         if ('w' if gs.whiteToMove else 'b') == hintColor:
-            move, seconds, score, tried = await hintMove(policy, gs, moves, history, scale)
-            hintTimes.append(seconds)
-            hintScores.append(score)
-            tries += tried
+            played = await hintMove(policy, gs, moves, history, scale)
+            hintTimes.append(played['seconds'])
+            hintScores.append(played['score'])
+            tries += played['tried']
             moves = gs.getValidMoves()
-            move = gs.findMoveByCode(move.getCode(), moves)
+            move = gs.findMoveByCode(played['move'].getCode(), moves)
+            best = played['best']
+            entry = {'side': 'hint', 'move': move.getCode(), 'best': best.getCode() if best is not None else None,
+                     'eval': capped(played['score']), 'wdl': list(played['wdl']) if played['wdl'] else None,
+                     'reason': played['reason'], 'seconds': round(played['seconds'], 2)}
+            if played.get('predicted'):
+                entry.update(predicted=played['predicted'], trapBonus=played.get('trapBonus', 0))
+            if played.get('misjudgeBonus'):
+                entry['misjudgeBonus'] = played['misjudgeBonus']
+            if played.get('keepPenalty'):
+                entry['keepPenalty'] = played['keepPenalty']
         else:
+            stockfish.engine.lastScore = None
             move = await stockfish.findBestMove(gs, moves, level=IMPOSSIBLE, history=history)
+            score = stockfish.engine.lastScore  # for the computer: the hint's eval is its opposite
+            gs.makeMove(move)
+            if history.count(gs.getPositionKey()) >= 2:
+                score = 0.0  # it took the repetition: a draw, whatever its best other move scored
+            gs.undoMove()
+            entry = {'side': 'computer', 'move': move.getCode(), 'eval': capped(-score) if score is not None else None}
         sans.append(gs.getSan(move, moves))
         gs.makeMove(move)
         history.append(gs.getPositionKey())
+        entry['ply'] = len(sans)
+        entry['material'], entry['pawns'] = material(gs)
+        plies.append(entry)
     stockfish.engine.close()
     stockfish.hintEngine.close()
+    stockfish.predictor.close()
     result, reason = ended
     hintScore = {'1-0': 1.0, '0-1': 0.0}.get(result, 0.5)
     if hintColor == 'b':
         hintScore = 1.0 - hintScore
     known = [s for s in hintScores if s is not None]
-    return {'policy': policy, 'profile': profile, 'budget': budget, 'scale': scale, 'computer': computerName,
+    game = {'policy': policy, 'profile': profile, 'budget': budget, 'scale': scale, 'computer': computerName,
             'opening': ' '.join(opening), 'hintColor': hintColor, 'result': result, 'reason': reason,
             'hintScore': hintScore, 'plies': len(sans), 'tries': tries,
             'meanHintSeconds': round(sum(hintTimes) / len(hintTimes), 2) if hintTimes else 0,
             'minHintEval': min(known, default=None), 'finalHintEval': known[-1] if known else None,
             'wallSeconds': round(time.time() - started), 'sans': sans}
+    game.update(traceSummary(plies))
+    game['trace'] = plies
+    return game
 
 
 def pgn(game):
@@ -277,13 +373,80 @@ def pgn(game):
 
 # --- a match
 
-def readGames(folder):
-    games = []
-    path = os.path.join(folder, 'games.jsonl')
-    if os.path.exists(path):
-        with open(path, encoding='utf-8') as f:
-            games = [json.loads(line) for line in f if line.strip()]
+RETRACED = 'games.retraced.jsonl'  # retrace's traces of a run's games that were played without one
+RETRACE_NODES = 2000000
+
+
+def readJsonLines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def readGames(folder, retraced=False):
+    """A run's games; retraced: games without a trace take the one retrace wrote for them, if any."""
+    games = readJsonLines(os.path.join(folder, 'games.jsonl'))
+    if retraced:
+        traces = {g['job']: g['trace'] for g in readJsonLines(os.path.join(folder, RETRACED))}
+        for g in games:
+            if not g.get('trace') and g.get('job') in traces:
+                g['trace'] = traces[g['job']]
     return games
+
+
+async def retraceGame(engine, game):
+    """A trace for a game played without one: every position after the opening, searched by engine (its node
+    budget), scored for the hint. Stockfish's best move isn't known, so 'best' is the move played."""
+    gs, opening = GameState(), len(game['opening'].split())
+    trace = []
+    for i, san in enumerate(game['sans']):
+        moves = gs.getValidMoves()
+        move = gs.findMoveBySan(san, moves)
+        mover = 'w' if gs.whiteToMove else 'b'
+        gs.makeMove(move)
+        if i < opening:
+            continue
+        hintToMove = ('w' if gs.whiteToMove else 'b') == game['hintColor']
+        value, wdl = None, None
+        if gs.getValidMoves():
+            found = await engine.go([m.getCode() for m in gs.moveLog], 1.0)
+            if engine.state != 'ready' or not found:
+                raise SystemExit("the engine stopped answering: %s not retraced" % game.get('job'))
+            if found[1] is not None:
+                value = found[1] if hintToMove else -found[1]
+                if engine.lastWdl:
+                    wdl = list(engine.lastWdl if hintToMove else reversed(engine.lastWdl))
+        elif gs.inCheck:
+            value = -EVAL_CAP if hintToMove else EVAL_CAP
+        else:
+            value = 0.0
+        side = 'hint' if mover == game['hintColor'] else 'computer'
+        entry = {'side': side, 'ply': i + 1, 'move': move.getCode(), 'eval': capped(value)}
+        if side == 'hint':
+            entry.update(best=move.getCode(), wdl=wdl, reason='retraced')
+        entry['material'], entry['pawns'] = material(gs)
+        trace.append(entry)
+    return trace
+
+
+def retrace(folder, nodes):
+    """Writes RETRACED for a run's games that have no trace (see retraceGame); games already in it are skipped."""
+    done = {g['job'] for g in readJsonLines(os.path.join(folder, RETRACED))}
+    todo = [g for g in readGames(folder) if not g.get('trace') and g.get('job') not in done]
+    engine = stockfish.Engine([nativeExecutable()], channel='retrace', hint=True)
+    engine.nodesPerSecond = nodes  # each search is one "second" of `nodes` nodes
+
+    async def run():
+        if not await engine.ready(60):
+            raise SystemExit("Stockfish did not start")
+        for n, game in enumerate(todo, 1):
+            trace = await retraceGame(engine, game)
+            with open(os.path.join(folder, RETRACED), 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'job': game['job'], 'nodes': nodes, 'trace': trace}) + '\n')
+            print("%d/%d %s retraced" % (n, len(todo), game['job']), flush=True)
+        engine.close()
+    asyncio.run(run())
 
 
 def summary(games, label):
@@ -334,6 +497,10 @@ Lite WASM run by Node; desktop: the native full net on one thread. The hint is t
 
 def orchestrate(args):
     calibrationPath = args.calibration
+    if args.resume:  # a resumed run keeps its own budget and hint threads, whatever the command line says
+        with open(os.path.join(args.resume, 'run.json'), encoding='utf-8') as f:
+            saved = json.load(f)
+        args.budget, args.hint_threads = saved['budget'], saved['hintThreads']
     if args.budget == 'nodes':
         loadCalibration(calibrationPath)  # fail now, not in every game
     elif args.parallel * (args.hint_threads + 1) > (os.cpu_count() or 1) and not args.force:
@@ -344,12 +511,23 @@ def orchestrate(args):
         folder = args.resume
         with open(os.path.join(folder, 'run.json'), encoding='utf-8') as f:
             settings = json.load(f)
+        if args.games and args.games > settings['games']:
+            settings['games'] = args.games
+            with open(os.path.join(folder, 'run.json'), 'w', encoding='utf-8') as f:
+                json.dump(settings, f, indent=1)
     else:
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S')
         folder = os.path.join(RUNS, '%s-%s-%s-%s-s%s' % (stamp, args.policy, args.profile, args.budget, args.scale))
-        os.makedirs(folder)
+        base, n = folder, 1
+        while True:  # two runs started in the same second with the same settings get their own folders
+            try:
+                os.makedirs(folder)
+                break
+            except FileExistsError:
+                n += 1
+                folder = '%s-%d' % (base, n)
         settings = {'policy': args.policy, 'profile': args.profile, 'budget': args.budget, 'scale': args.scale,
-                    'openings': args.openings, 'games': args.games, 'hintThreads': args.hint_threads,
+                    'openings': args.openings, 'games': args.games or 64, 'hintThreads': args.hint_threads,
                     'calibration': calibrationPath if args.budget == 'nodes' else None, 'hintNps': args.hint_nps,
                     'commit': subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True,
                                              text=True).stdout.strip(),
@@ -397,7 +575,9 @@ def orchestrate(args):
                 f.write(pgn(game))
             print("%-36s hint %s  %-7s %-26s %3d plies, %d tries, hint %.1f s, %d s"
                   % (game['opening'] or '(start)', game['hintColor'], game['result'], game['reason'], game['plies'],
-                     game['tries'], game['meanHintSeconds'], game['wallSeconds']), flush=True)
+                     game['tries'], game['meanHintSeconds'], game['wallSeconds'])
+                  + ("; predicted %d/%d, %d exploits" % (game['predictionsRight'], game['predictions'], game['exploits'])
+                     if game.get('predictions') else ''), flush=True)
             if args.sprt:
                 wins = tally(games)[0]
                 llr, verdict = sprt(wins, len(games), *args.sprt)
@@ -423,6 +603,38 @@ def compare(folderA, folderB):
     print(summary([b[k] for k in shared], 'B ' + os.path.basename(folderB)))
     print("%d paired games: only A won %d, only B won %d; McNemar p = %.3f" % (len(shared), onlyA, onlyB,
                                                                              mcnemar(onlyA, onlyB)))
+
+
+def diagnoseLines(games):
+    """diagnose's report: one line per game the hint didn't win (its peak eval and when, its best chance of winning,
+    where it gave an edge back, the material at the peak and at the end), then how many of them never had an edge
+    (EDGE) and how many had one and drew."""
+    out, never, gaveBack, untraced = [], 0, 0, 0
+    for g in sorted(games, key=lambda g: g.get('job', '')):
+        if g['hintScore'] == 1.0:
+            continue
+        trace = g.get('trace')
+        if not trace:
+            untraced += 1
+            continue
+        info = traceSummary(trace)
+        peakPly = info['maxHintEvalPly']
+        atPeak = next((p for p in trace if p['ply'] == peakPly), None)
+        peak = info['maxHintEval']
+        if peak is None or peak < EDGE:
+            never += 1
+        else:
+            gaveBack += 1
+        out.append("%-12s %-7s %-22s %3d plies  peak %s at %s (material %s, pawns %s)  win %s%%  edge lost %s  "
+                   "end material %s, pawns %s  not best %d"
+                   % (g.get('job', '?'), g['result'], g['reason'][:22], g['plies'],
+                      '%+.2f' % peak if peak is not None else '-', peakPly or '-',
+                      atPeak['material'] if atPeak else '-', atPeak['pawns'] if atPeak else '-',
+                      '%.1f' % (info['maxWinPermille'] / 10) if info['maxWinPermille'] is not None else '-',
+                      info['edgeLostPly'] or '-', info['materialAtEnd'], info['pawnsAtEnd'], info['notBest']))
+    out.append("not won: %d never reached %+.1f, %d reached it and didn't win%s"
+               % (never, EDGE, gaveBack, ", %d without a trace (older runs)" % untraced if untraced else ''))
+    return out
 
 
 async def calibrateEngine(command, threads, hint):
@@ -490,11 +702,16 @@ def main():
     cmp = sub.add_parser('compare', help='paired comparison of two run folders (McNemar on wins)')
     cmp.add_argument('a')
     cmp.add_argument('b')
+    dia = sub.add_parser('diagnose', help="where a run's games that weren't won stood (needs per-ply traces)")
+    dia.add_argument('run')
+    ret = sub.add_parser('retrace', help="trace a run's games that were played without one (native engine, nodes)")
+    ret.add_argument('run')
+    ret.add_argument('--nodes', type=int, default=RETRACE_NODES)
     parser.add_argument('--policy', choices=POLICIES, default='adaptive-wdl')
     parser.add_argument('--profile', choices=PROFILES, default='browser')
     parser.add_argument('--budget', choices=('time', 'nodes'), default='time')
-    parser.add_argument('--openings', default='book6', help='book6, startpos or file:PATH')
-    parser.add_argument('--games', type=int, default=64)
+    parser.add_argument('--openings', default='book6', help='book6, book2, startpos or file:PATH')
+    parser.add_argument('--games', type=int, help='games in the match (default 64; with --resume: grow the run to this)')
     parser.add_argument('--parallel', type=int, default=1)
     parser.add_argument('--scale', type=float, default=0.25)
     parser.add_argument('--hint-threads', type=int, default=stockfish.HINT_MAX_THREADS)
@@ -517,6 +734,12 @@ def main():
         return
     if args.command == 'compare':
         compare(args.a, args.b)
+        return
+    if args.command == 'diagnose':
+        print('\n'.join(diagnoseLines(readGames(args.run, retraced=True))))
+        return
+    if args.command == 'retrace':
+        retrace(args.run, args.nodes)
         return
     orchestrate(args)
 

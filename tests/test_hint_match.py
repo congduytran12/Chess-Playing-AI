@@ -61,5 +61,47 @@ class HintMatchJobsTest(unittest.TestCase):
         self.assertNotEqual(jobs[0][0], jobs[2][0], "two different openings")
 
 
+def hintPly(ply, value, move='e2e4', best='e2e4', wdl=None, material=24, pawns=16):
+    return {'side': 'hint', 'ply': ply, 'move': move, 'best': best, 'eval': value, 'wdl': wdl, 'reason': 'best',
+            'seconds': 5.0, 'material': material, 'pawns': pawns}
+
+
+def computerPly(ply, value, material=24, pawns=16):
+    return {'side': 'computer', 'ply': ply, 'move': 'e7e5', 'eval': value, 'material': material, 'pawns': pawns}
+
+
+class HintMatchTraceTest(unittest.TestCase):
+    def test_trace_summary_finds_the_peak_and_the_edge_given_back(self):
+        trace = [hintPly(7, 0.1, wdl=(50, 900, 50)), computerPly(8, 0.2),
+                 hintPly(9, 0.9, wdl=(300, 690, 10)), computerPly(10, 0.8),
+                 hintPly(11, 0.5, move='d2d4', best='g1f3'), computerPly(12, 0.4),
+                 hintPly(13, 0.1, material=6, pawns=8), computerPly(14, 0.0, material=4, pawns=8)]
+        info = hint_match.traceSummary(trace)
+        self.assertEqual((info['maxHintEval'], info['maxHintEvalPly']), (0.9, 9))
+        self.assertEqual(info['maxWinPermille'], 300)
+        self.assertEqual(info['edgeLostPly'], 13, "the first hint ply back at +0.2 or less after +0.7")
+        self.assertEqual(info['notBest'], 1)
+        self.assertEqual((info['materialAtEnd'], info['pawnsAtEnd']), (4, 8), "the material after the last ply")
+
+    def test_an_edge_kept_or_never_reached_is_not_lost(self):
+        self.assertIsNone(hint_match.traceSummary([hintPly(7, 0.5), hintPly(9, 0.3)])['edgeLostPly'])
+        self.assertIsNone(hint_match.traceSummary([hintPly(7, 0.8), hintPly(9, 1.5)])['edgeLostPly'])
+        empty = hint_match.traceSummary([])
+        self.assertIsNone(empty['maxHintEval'])
+        self.assertIsNone(empty['materialAtEnd'])
+
+    def test_diagnose_counts_games_never_ahead_and_edges_given_back(self):
+        drawn = {'job': 'b00-w-0', 'result': '1/2-1/2', 'reason': 'insufficient material', 'plies': 14,
+                 'hintScore': 0.5}
+        games = [dict(drawn, trace=[hintPly(7, 0.9), hintPly(9, 0.1)]),
+                 dict(drawn, job='b00-b-0', trace=[hintPly(8, 0.2)]),
+                 dict(drawn, job='b02-w-0', hintScore=1.0, result='1-0', trace=[hintPly(7, 5.0)]),
+                 dict(drawn, job='b02-b-0')]  # an older run's game: no trace
+        lines = hint_match.diagnoseLines(games)
+        self.assertEqual(len(lines), 3, "one line per traced game not won, then the totals")
+        self.assertIn('1 never reached +0.7, 1 reached it', lines[-1])
+        self.assertIn('1 without a trace', lines[-1])
+
+
 if __name__ == '__main__':
     unittest.main()
