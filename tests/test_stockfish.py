@@ -501,6 +501,199 @@ class StockfishTest(unittest.TestCase):
         finally:
             stockfish.hintEngine = saved
 
+    def test_the_bonus_for_a_reply_the_computer_gets_wrong(self):
+        def cand(own, after, afterWdl, wdl=(40, 920, 40), verified=None):
+            return {'multiScore': own, 'verified': verified, 'wdl': wdl, 'afterScore': after, 'afterWdl': afterWdl}
+        bonus = stockfish.exploitBonus(cand(0.1, 0.6, (140, 840, 20)), 0.1)
+        self.assertEqual(bonus, round(stockfish.utility((140, 840, 20), 0.1) - stockfish.utility((40, 920, 40), 0.1)))
+        self.assertGreater(bonus, 0)
+        self.assertEqual(stockfish.exploitBonus(cand(0.1, 0.2, (60, 920, 20)), 0.1), 0,
+                         "a reply that gives away less than EXPLOIT_MIN is no mistake")
+        self.assertEqual(stockfish.exploitBonus(cand(0.1, 9.0, (1000, 0, 0)), 0.1), stockfish.EXPLOIT_MAX,
+                         "at most EXPLOIT_MAX")
+        self.assertEqual(stockfish.exploitBonus(cand(0.1, 0.5, (140, 840, 20), verified=0.45), 0.1), 0,
+                         "measured against the move's own search when it had one")
+        self.assertEqual(stockfish.exploitBonus({'multiScore': 0.1, 'verified': None, 'wdl': None}, 0.1), 0,
+                         "no prediction, no bonus")
+        expectedReply = dict(cand(0.1, 0.6, (140, 840, 20)), predicted='e7e5', expected='e7e5')
+        self.assertEqual(stockfish.exploitBonus(expectedReply, 0.1), 0,
+                         "the reply Stockfish's own line expects is no mistake, whatever two searches say")
+        self.assertGreater(stockfish.exploitBonus(dict(expectedReply, expected='d7d5'), 0.1), 0)
+
+    def test_the_bonus_for_a_position_the_computer_misjudges(self):
+        def cand(own, view, verified=None):
+            return {'multiScore': own, 'verified': verified, 'computerView': view}
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, -0.3)),
+                         round(stockfish.MISJUDGE_WEIGHT * (0.5 - stockfish.MISJUDGE_MIN)))
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, 0.1)), 0, "seen about the same")
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, 0.9)), 0, "rated better by the computer: no bonus")
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, -5.0)), stockfish.MISJUDGE_MAX)
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, -0.3, verified=-0.2)), 0, "against its own search")
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, None)), 0)
+        self.assertEqual(stockfish.misjudgeBonus(cand(0.2, -chessAi.CHECKMATE)), 0, "mates are not misjudgements")
+
+    def test_drawish_endings(self):
+        drawish = lambda fen: stockfish.drawishEnding(GameState.fromFen(fen))  # noqa: E731
+        self.assertTrue(drawish('4k3/8/5b2/2p5/2P5/8/2B5/4K3 w - - 0 1'), "bishops of opposite colours")
+        self.assertFalse(drawish('4k3/8/4b3/2p5/2P5/8/2B5/4K3 w - - 0 1'), "bishops of the same colour")
+        self.assertTrue(drawish('r3k3/5ppp/8/8/8/8/5PPP/R3K3 w - - 0 1'), "rooks, equal pawns on one wing")
+        self.assertFalse(drawish('r3k3/p4ppp/8/8/8/8/P4PP1/R3K3 w - - 0 1'), "pawns on both wings")
+        self.assertTrue(drawish('4k3/8/8/3n4/8/8/2B5/4K3 w - - 0 1'), "no pawns, equal pieces")
+        self.assertFalse(drawish('3qk3/8/8/3p4/3P4/8/8/3QK3 w - - 0 1'), "queens")
+
+    def test_the_keep_penalty_for_starting_a_trade(self):
+        def penalty(fen, code, expected, played=()):
+            gs = GameState.fromFen(fen)
+            for c in played:
+                gs.makeMove(gs.findMoveByCode(c, gs.getValidMoves()))
+            gs.getValidMoves()
+            move = gs.findMoveByCode(code, gs.getValidMoves())
+            found = stockfish.keepPenalty(gs, move, expected, stockfish.gamePhase(gs))
+            self.assertEqual(len(gs.moveLog), len(played), "the game is set back")
+            return found
+        knights = '4k3/2pn4/8/4N3/8/8/8/4K3 w - - 0 1'
+        self.assertEqual(penalty(knights, 'e5d7', 'e8d7'), stockfish.KEEP_TRADE_BASE, "a knight trade in an ending")
+        self.assertGreater(stockfish.KEEP_TRADE_BASE, stockfish.SWITCH_MIN, "enough on its own to play another move")
+        self.assertEqual(penalty(knights, 'e5d7', 'e8e7'), 0, "the reply doesn't take back")
+        self.assertEqual(penalty(knights, 'e5d7', 'f8d7'), 0, "an illegal reply is no reply")
+        self.assertEqual(penalty(knights, 'e5d7', 'c7c5'), 0, "not taken back: no trade")
+        self.assertEqual(penalty(knights, 'e5d7', None), 0)
+        self.assertEqual(penalty('4k3/8/8/3n4/8/4N3/3P4/4K3 b - - 0 1', 'd2e3', 'e8e3', played=['d5e3']), 0,
+                         "a recapture only finishes the opponent's trade")
+        self.assertEqual(penalty('4k3/8/4p3/3p4/4P3/8/8/4K3 w - - 0 1', 'e4d5', 'e6d5'),
+                         stockfish.PAWN_TRADE_PENALTY, "a pawn trade in a pawn ending")
+        self.assertEqual(penalty('rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', 'e4d5', 'd8d5'), 0,
+                         "a pawn trade outside an ending is free")
+        self.assertEqual(penalty('4k3/7p/5b2/8/3rR3/8/2B4P/4K3 w - - 0 1', 'e4d4', 'f6d4'),
+                         stockfish.KEEP_TRADE_BASE + stockfish.SIMPLIFY_PER_WEIGHT['endgame']
+                         + stockfish.DRAWISH_PENALTY,
+                         "a rook trade into bishops of opposite colours")
+        self.assertEqual(penalty('4k3/8/5b2/8/8/8/2B5/4K3 w - - 0 1', 'c2d3', None), 0,
+                         "already drawish: no move is worse for it")
+
+    def test_the_keep_penalty_counts_only_in_a_level_position(self):
+        cand = {'wdl': (40, 940, 20), 'keepPenalty': 30, 'tradesQueens': True, 'phase': 'middlegame'}
+        plain = stockfish.candidateWorth(dict(cand, keepPenalty=0), 0.2, 0)[0]
+        self.assertEqual(stockfish.candidateWorth(cand, 0.2, 0)[0], plain - 30)
+        self.assertEqual(stockfish.candidateWorth(cand, 1.2, 0)[0], stockfish.candidateWorth(cand, 1.2, 0)[0])
+        self.assertEqual(stockfish.candidateWorth(cand, 1.2, 0)[0],
+                         stockfish.candidateWorth(dict(cand, keepPenalty=0), 1.2, 0)[0], "ahead: trades are welcome")
+        self.assertEqual(stockfish.candidateWorth(cand, -0.4, 0)[0],
+                         stockfish.candidateWorth(dict(cand, keepPenalty=0), -0.4, 0)[0], "behind: so is a draw")
+        withoutKeep = {k: v for k, v in cand.items() if k != 'keepPenalty'}
+        self.assertEqual(stockfish.candidateWorth(withoutKeep, 0.2, 0)[0], plain - stockfish.QUEEN_TRADE_PENALTY,
+                         "without keep the queen trade rule stands")
+
+    def test_an_ending_trade_alone_changes_the_move(self):
+        # a level ending: every candidate's chances the same, as in the recorded games
+        cands = [{'code': 'b4a5', 'multiScore': 0.1, 'wdl': (4, 992, 4), 'isBest': True, 'verified': None,
+                  'keepPenalty': stockfish.PAWN_TRADE_PENALTY, 'pawnPush': False},
+                 {'code': 'g1f2', 'multiScore': 0.05, 'wdl': (4, 992, 4), 'isBest': False, 'verified': 0.08,
+                  'keepPenalty': 0, 'pawnPush': False}]
+        self.assertEqual(stockfish.pickWinningMove(cands, 'endgame')[0]['code'], 'g1f2')
+
+    def test_the_winning_move_keeps_the_pieces(self):
+        def cands(penalty):
+            return [{'code': 'e4d5', 'multiScore': 0.2, 'wdl': (40, 940, 20), 'isBest': True, 'verified': None,
+                     'keepPenalty': penalty, 'pawnPush': False},
+                    {'code': 'g1f3', 'multiScore': 0.1, 'wdl': (38, 940, 22), 'isBest': False, 'verified': 0.12,
+                     'keepPenalty': 0, 'pawnPush': False}]
+        self.assertEqual(stockfish.pickWinningMove(cands(30), 'middlegame')[0]['code'], 'g1f3',
+                         "a quiet move within the margin rather than a trade")
+        self.assertEqual(stockfish.pickWinningMove(cands(0), 'middlegame')[0]['code'], 'e4d5')
+
+    def test_the_winning_hint_steers_toward_what_the_computer_misjudges(self):
+        stockfish.hintEngine, saved = stockfish.engine, stockfish.hintEngine
+
+        async def holds(gs, move, seconds):
+            return 0.40, (40, 920, 40), 'e7e5'  # d4, searched on its own: safe, no likelier to win than e4
+
+        async def view(gs, move, level):
+            return -0.6 if move.getCode() == 'd2d4' else 0.4  # the computer's engine underrates d4's position
+
+        async def run(steer):
+            self.assertTrue(await stockfish.engine.ready(10))
+            gs = GameState()
+            with mock.patch.object(stockfish, 'checkAlternativeDetailed', holds), \
+                    mock.patch.object(stockfish, 'computerView', view), \
+                    mock.patch.object(stockfish.predictor, 'ready', mock.AsyncMock(return_value=True)):
+                return await stockfish.searchWinningHint(gs, gs.getValidMoves(), 0.05, history=[gs.getPositionKey()],
+                                                         opponent=2, steer=steer)
+        try:
+            found = asyncio.run(run(True))
+            self.assertEqual((found['move'].getCode(), found['reason']), ('d2d4', 'steer'))
+            self.assertGreater(found['misjudgeBonus'], 0)
+            self.assertEqual(asyncio.run(run(False))['move'].getCode(), 'e2e4', "only when steering")
+        finally:
+            stockfish.hintEngine = saved
+
+    def test_a_reply_that_ends_the_game_in_a_draw_is_scored_by_the_rules(self):
+        gs, history = playedOut(['b1c3', 'b8c6', 'c3b1', 'c6b8', 'b1c3', 'b8c6'])  # White to move
+        move = gs.findMoveByCode('c3b1', gs.getValidMoves())
+        gs.makeMove(move)
+        reply = gs.findMoveByCode('c6b8', gs.getValidMoves())
+        gs.undoMove()
+        found = asyncio.run(stockfish.searchAfterReply(gs, move, reply, 0.05, history))
+        self.assertEqual(found, (0.0, (0, 1000, 0)), "the start position a third time, without asking an engine")
+        self.assertEqual(len(gs.moveLog), 6, "the game is set back")
+
+    def test_predicting_the_computers_reply(self):
+        saved = stockfish.predictor
+        stockfish.predictor = stockfish.engine  # the stand-in plays the computer's model
+
+        async def run():
+            self.assertTrue(await stockfish.engine.ready(10))
+            gs = GameState()
+            move = gs.findMoveByCode('e2e4', gs.getValidMoves())
+            return await stockfish.predictReply(gs, move, 4, history=[gs.getPositionKey()]), gs
+        try:
+            reply, gs = asyncio.run(run())
+        finally:
+            stockfish.predictor = saved
+        self.assertEqual(reply.getCode(), 'e7e5', "what the computer's engine answers after 1. e4")
+        self.assertEqual(len(gs.moveLog), 0, "the game is set back")
+        self.assertIn('position startpos moves e2e4', self.commands())
+        self.assertTrue(any(c.startswith('go movetime 5000 searchmoves') for c in self.commands()),
+                        "the computer's own seconds at Impossible")
+
+    def test_the_winning_hint_plays_into_the_computers_mistake(self):
+        stockfish.hintEngine, saved = stockfish.engine, stockfish.hintEngine
+
+        async def holds(gs, move, seconds):
+            return 0.40, (40, 920, 40), 'e7e5'  # d4, searched on its own: safe, but no likelier to win than e4
+
+        async def predict(gs, move, level, history=(), fraction=1.0):
+            gs.makeMove(move)
+            reply = gs.findMoveByCode('e7e5' if move.getCode() == 'e2e4' else 'f7f5', gs.getValidMoves())
+            gs.undoMove()
+            return reply
+
+        async def after(gs, move, reply, seconds, history=()):
+            # the computer answers d4 with a mistake (f5 here), e4 correctly
+            return (0.9, (260, 730, 10)) if move.getCode() == 'd2d4' else (0.1, (40, 920, 40))
+
+        async def run(level):
+            self.assertTrue(await stockfish.engine.ready(10))
+            gs = GameState()
+            with mock.patch.object(stockfish, 'checkAlternativeDetailed', holds), \
+                    mock.patch.object(stockfish, 'predictReply', predict), \
+                    mock.patch.object(stockfish, 'searchAfterReply', after), \
+                    mock.patch.object(stockfish.predictor, 'ready', mock.AsyncMock(return_value=True)):
+                return await stockfish.searchWinningHint(gs, gs.getValidMoves(), 0.05, history=[gs.getPositionKey()],
+                                                         opponent=level)
+        try:
+            found = asyncio.run(run(4))
+            self.assertEqual(found['move'].getCode(), 'd2d4')
+            self.assertEqual(found['reason'], 'exploit')
+            self.assertEqual(found['predicted'], 'f7f5')
+            self.assertGreater(found['trapBonus'], 0)
+            found = asyncio.run(run(2))
+            self.assertEqual(found['move'].getCode(), 'e2e4', "a strength-limited computer's replies aren't predicted")
+            found = asyncio.run(run(None))
+            self.assertEqual(found['move'].getCode(), 'e2e4', "nor when the hint isn't for a game against it")
+        finally:
+            stockfish.hintEngine = saved
+
     def test_a_node_budget_for_the_tools(self):
         # tools/hint_match: a search of `seconds` becomes a node count, so a loaded machine doesn't change its result
         stockfish.engine.nodesPerSecond = 200000
