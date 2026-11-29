@@ -592,6 +592,51 @@ class StockfishTest(unittest.TestCase):
                   'keepPenalty': 0, 'pawnPush': False}]
         self.assertEqual(stockfish.pickWinningMove(cands, 'endgame')[0]['code'], 'g1f2')
 
+    def test_the_games_hint_fits_its_time(self):
+        stockfish.hintEngine, saved = stockfish.engine, stockfish.hintEngine
+        checks = []
+
+        async def holds(gs, move, seconds):
+            checks.append(seconds)
+            return 0.08, (90, 870, 40), 'e7e5'
+
+        async def run():
+            self.assertTrue(await stockfish.engine.ready(10))
+            gs = GameState()
+            with mock.patch.object(stockfish, 'checkAlternativeDetailed', holds):
+                return await stockfish.searchWinningHint(gs, gs.getValidMoves(), 1.0, history=[gs.getPositionKey()],
+                                                         keep=True, budget='game')
+        try:
+            found = asyncio.run(run())
+        finally:
+            stockfish.hintEngine = saved
+        asked = sum(int(c.split()[2]) for c in self.commands() if c.startswith('go movetime')) / 1000 + sum(checks)
+        self.assertLessEqual(len(checks), 1, "one search of an alternative at most")
+        self.assertLessEqual(asked, 1.3 + 1e-9, "about 1.3 times the hint's seconds in all")
+        self.assertAlmostEqual(found['spentSeconds'], asked)
+
+    def test_the_games_hint_at_impossible_plays_for_a_win(self):
+        calls = []
+
+        async def winning(gs, moves, seconds, history=(), **options):
+            calls.append(('winning', options))
+            return {'move': moves[0], 'score': 0.1, 'reason': 'keep'}
+
+        async def plain(gs, moves, seconds, history=()):
+            calls.append(('plain', {}))
+            return 0.2, moves[1], 0
+        gs = GameState()
+        with mock.patch.object(stockfish, 'searchWinningHint', winning), \
+                mock.patch.object(stockfish, 'searchHintPosition', plain):
+            impossible = asyncio.run(stockfish.searchHintFor(gs, gs.getValidMoves(), 1.0, level=len(chessAi.LEVELS) - 1))
+            normal = asyncio.run(stockfish.searchHintFor(gs, gs.getValidMoves(), 1.0, level=1))
+            other = asyncio.run(stockfish.searchHintFor(gs, gs.getValidMoves(), 1.0))
+        self.assertEqual(calls[0], ('winning', {'keep': True, 'budget': 'game'}))
+        self.assertEqual((impossible[0], impossible[2]['reason']), (0.1, 'keep'))
+        self.assertEqual([c[0] for c in calls[1:]], ['plain', 'plain'], "other levels and modes: the plain hint")
+        self.assertIsNone(normal[2])
+        self.assertIsNone(other[2])
+
     def test_the_winning_move_keeps_the_pieces(self):
         def cands(penalty):
             return [{'code': 'e4d5', 'multiScore': 0.2, 'wdl': (40, 940, 20), 'isBest': True, 'verified': None,

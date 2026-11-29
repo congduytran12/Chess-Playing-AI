@@ -54,6 +54,8 @@ POLICY_CONFIG = {
     'steer': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'steer': True},
     # step C: the same as 'win', avoiding trades and drawish endings in level positions (keepPenalty)
     'keep': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'keep': True},
+    # step D: 'keep' in the game's time (HINT_BUDGETS['game'], about 1.3x the hint's seconds): what the game ships
+    'keep-game': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'keep': True, 'budget': 'game'},
 }
 POLICIES = tuple(POLICY_CONFIG)
 PROFILES = ('browser', 'desktop')
@@ -221,11 +223,13 @@ async def hintMove(policy, gs, moves, history, scale):
         found = await stockfish.searchWinningHint(gs, moves, seconds, history=history,
                                                   opponent=IMPOSSIBLE if config.get('predict') or config.get('steer')
                                                   else None, steer=bool(config.get('steer')),
-                                                  keep=bool(config.get('keep')))
+                                                  keep=bool(config.get('keep')),
+                                                  budget=config.get('budget', 'full'))
         return {'move': found['move'], 'seconds': seconds, 'score': found['score'], 'best': found['best'],
                 'wdl': found['wdl'], 'reason': found['reason'], 'tried': found['reason'] not in ('best', 'draw'),
                 'predicted': found.get('predicted'), 'trapBonus': found.get('trapBonus', 0),
-                'misjudgeBonus': found.get('misjudgeBonus', 0), 'keepPenalty': found.get('keepPenalty', 0)}
+                'misjudgeBonus': found.get('misjudgeBonus', 0), 'keepPenalty': found.get('keepPenalty', 0),
+                'spent': found.get('spentSeconds')}
     score, move, _ = await stockfish.searchHintPosition(gs, moves, seconds, history=history)
     played = {'move': move, 'seconds': seconds, 'score': score, 'best': move, 'wdl': stockfish.hintEngine.lastWdl,
               'reason': 'best', 'tried': False}
@@ -264,6 +268,7 @@ def traceSummary(plies):
         elif reached and p['eval'] <= EDGE_GONE and lost is None:
             lost = p['ply']
     wins = [p['wdl'][0] for p in hint if p.get('wdl')]
+    ratios = [p['spent'] / p['seconds'] for p in hint if p.get('spent') is not None and p.get('seconds')]
     last = plies[-1] if plies else None
     # the hint's predictions of the computer's reply, against the reply it played
     predicted = [(p, plies[i + 1]) for i, p in enumerate(plies[:-1]) if p['side'] == 'hint' and p.get('predicted')]
@@ -275,7 +280,9 @@ def traceSummary(plies):
                                                                  if reply['move'] == p['predicted']),
             'exploits': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'exploit'),
             'steers': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'steer'),
-            'keeps': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'keep')}
+            'keeps': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'keep'),
+            'spentRatioMean': round(sum(ratios) / len(ratios), 2) if ratios else None,
+            'spentRatioMax': round(max(ratios), 2) if ratios else None}
 
 
 async def playGame(policy, opening, hintColor, scale, profile, budget, hintThreads, calibration, hintNps=None):
@@ -329,6 +336,8 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
                 entry['misjudgeBonus'] = played['misjudgeBonus']
             if played.get('keepPenalty'):
                 entry['keepPenalty'] = played['keepPenalty']
+            if played.get('spent') is not None:
+                entry['spent'] = round(played['spent'], 2)
         else:
             stockfish.engine.lastScore = None
             move = await stockfish.findBestMove(gs, moves, level=IMPOSSIBLE, history=history)

@@ -1057,6 +1057,10 @@ def pickWinningMove(cands, phase, quiet=0):
 
 
 MULTI_FRACTION = 0.6  # the multi-line search for alternatives gets this share of the hint's seconds
+# searchWinningHint's shares of the hint's seconds: 'full' as measured by tools/hint_match.py (about 2.4x in all),
+# 'game' fitting a hint in the game (1.3x: the main search, the multi-line search, one search of an alternative)
+HINT_BUDGETS = {'full': {'main': 1.0, 'multi': MULTI_FRACTION, 'verify': VERIFY_FRACTION, 'checks': MAX_VERIFY},
+                'game': {'main': 0.70, 'multi': 0.35, 'verify': 0.25, 'checks': 1}}
 
 # --- the opponent model: at Impossible the computer plays Stockfish's best move at full strength for its level's
 # seconds, so asking the same engine (predictor) the same question predicts its reply. Of the moves the hint may play,
@@ -1170,7 +1174,8 @@ def misjudgeBonus(cand):
     return max(0, min(MISJUDGE_MAX, round(MISJUDGE_WEIGHT * (own - view - MISJUDGE_MIN))))
 
 
-async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, steer=False, keep=False):
+async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, steer=False, keep=False,
+                            budget='full'):
     """The hint that plays for a win. The best move comes from the hint's usual search (searchHintPosition, the full
     seconds, so it is never weaker than the plain hint); unless the game is already won, a multi-line search
     (ALTERNATIVE_LINES, with win/draw/loss chances, MULTI_FRACTION of the seconds) offers alternatives, scored against
@@ -1181,10 +1186,13 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
     with keep, trades and drawish endings in a level position cost their keepPenalty. gs is
     a copy the caller owns. {'move', 'score', 'best' (Stockfish's top move), 'bestScore', 'wdl', 'reason': 'best',
     'winning', 'exploit', 'steer', 'keep', 'drift' or 'draw', 'predicted' (the computer's predicted reply to the move, a
-    code, or None), 'trapBonus', 'misjudgeBonus', 'keepPenalty' (of the move played)}."""
-    score, move, _ = await searchHintPosition(gs, validMoves, seconds, history=history)
+    code, or None), 'trapBonus', 'misjudgeBonus', 'keepPenalty' (of the move played), 'spentSeconds' (the hint
+    engine's seconds asked)}. budget: HINT_BUDGETS' shares of seconds for its searches."""
+    shares = HINT_BUDGETS[budget]
+    spent = seconds * shares['main']
+    score, move, _ = await searchHintPosition(gs, validMoves, spent, history=history)
     plain = {'move': move, 'score': score, 'best': move, 'bestScore': score, 'wdl': None, 'reason': 'best',
-             'predicted': None, 'trapBonus': 0, 'misjudgeBonus': 0, 'keepPenalty': 0}
+             'predicted': None, 'trapBonus': 0, 'misjudgeBonus': 0, 'keepPenalty': 0, 'spentSeconds': spent}
     if (move is None or score is None or len(validMoves) <= 2 or hintEngine.state != 'ready'
             or abs(score) >= WINNING_EVAL):
         return plain
@@ -1192,7 +1200,9 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
     if move not in candidates:  # it takes a repetition: the draw is better than playing on
         return dict(plain, wdl=(0, 1000, 0), reason='draw')
     bestWdl, bestPv = hintEngine.lastWdl, list(hintEngine.lastPv)
-    found = await hintEngine.go(moveCodes(gs), seconds * MULTI_FRACTION, start=gs.startFen,
+    spent += seconds * shares['multi']
+    plain['spentSeconds'] = spent
+    found = await hintEngine.go(moveCodes(gs), seconds * shares['multi'], start=gs.startFen,
                                 multipv=ALTERNATIVE_LINES, search_moves=[m.getCode() for m in candidates])
     if not found or len(found) < 3 or not found[2]:
         return plain
@@ -1251,8 +1261,9 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
     hopeful = [c for c in cands[1:] if c['multiScore'] >= top - margin and abs(c['multiScore']) < chessAi.MATE_THRESHOLD
                and candidateWorth(dict(c, phase=phase), top, quiet)[0] >= bestWorth + SWITCH_MIN]
     hopeful.sort(key=lambda c: -candidateWorth(dict(c, phase=phase), top, quiet)[0])
-    for cand in hopeful[:MAX_VERIFY]:
-        verified, wdl, reply = await checkAlternativeDetailed(gs, cand['move'], seconds * VERIFY_FRACTION)
+    for cand in hopeful[:shares['checks']]:
+        spent += seconds * shares['verify']
+        verified, wdl, reply = await checkAlternativeDetailed(gs, cand['move'], seconds * shares['verify'])
         cand['verified'] = verified
         if wdl:
             cand['wdl'] = wdl
@@ -1282,8 +1293,23 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
     return {'move': chosen['move'], 'score': chosen['verified'] if chosen['verified'] is not None
             else chosen['multiScore'], 'best': cands[0]['move'], 'bestScore': top, 'wdl': chosen['wdl'],
             'reason': reason, 'predicted': chosen.get('predicted'), 'trapBonus': chosen.get('trapBonus', 0),
-            'misjudgeBonus': chosen.get('misjudgeBonus', 0),
+            'misjudgeBonus': chosen.get('misjudgeBonus', 0), 'spentSeconds': spent,
             'keepPenalty': chosen.get('keepPenalty', 0) if KEEP_LEVEL[0] <= top <= KEEP_LEVEL[1] else 0}  # if it counted
+
+
+IMPOSSIBLE_LEVEL = len(chessAi.LEVELS) - 1
+
+
+async def searchHintFor(gs, validMoves, seconds, history=(), level=None):
+    """Not used by the game: keep-game failed its gate (2026-11-29), so main.py calls searchHintPosition. Kept so the
+    game-side wiring can come back if a later policy passes. (score, Move, info): against the computer at Impossible (level), the hint that plays for a win
+    by keeping pieces on the board (searchWinningHint with keep, in the game's budget), info its dict; otherwise the
+    plain hint (searchHintPosition), info None. gs is a copy the caller owns."""
+    if level == IMPOSSIBLE_LEVEL:
+        found = await searchWinningHint(gs, validMoves, seconds, history=history, keep=True, budget='game')
+        return found['score'], found['move'], found
+    score, move, _ = await searchHintPosition(gs, validMoves, seconds, history=history)
+    return score, move, None
 
 
 def _repeats(gs, move, history):
