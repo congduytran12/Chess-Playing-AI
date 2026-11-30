@@ -454,7 +454,7 @@ TEMPLATES = {
     "Rating %d": "Điểm {0}", "%d games rated online": "{0} ván có tính điểm trực tuyến",
     "%d game rated online": "{0} ván có tính điểm trực tuyến", "%d games": "{0} ván", "%d game": "{0} ván",
     "%d of %d online games rated": "{0}/{1} ván trực tuyến có tính điểm",
-    "%d won, %d lost, %d drawn": "{0} thắng, {1} thua, {2} hòa", "level %d": "cấp {0}", "vs %s": "với {0}",
+    "level %d": "cấp {0}", "vs %s": "với {0}",
     "Opponent silent for %d min: they may have left": "Đối thủ im lặng {0} phút: có thể đã rời đi",
     "Analyzing... %d/%d": "Đang phân tích... {0}/{1}", "%s: loses %.1f. Best was %s": "{0}: mất {1}. Nước tốt nhất là {2}",
     "after %d.%s %s": "sau {0}.{1} {2}", "After %d.%s %s": "Sau {0}.{1} {2}", "After %d.%s ": "Sau {0}.{1} ",

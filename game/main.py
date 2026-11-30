@@ -108,7 +108,6 @@ FONT_BOLD = "fonts/LiberationSerif-Bold.ttf"
 PANEL_X = BOARD_WIDTH
 PANEL_PADDING = 20
 CONTROL_WIDTH = MOVE_LOG_PANEL_WIDTH - 2 * PANEL_PADDING
-HALF_WIDTH = (CONTROL_WIDTH - 10) // 2
 ROW_HEIGHT = 40
 ROW_GAP = 8
 STRIP_HEIGHT = 52
@@ -380,7 +379,7 @@ def liberationSans(size):
 def sansFont(size):
     if i18n.language() == 'en':
         return p.font.Font(None, size)
-    return p.font.Font(FONT_SANS, max(8, round(size * SANS_SCALE)))
+    return liberationSans(size)
 
 
 # largest text surface (up to size) that fits in maxWidth
@@ -392,27 +391,14 @@ def get_fitting_text(text, maxWidth, size, color, bold=True, sans=False):
     return surface
 
 
-'''
-
-     ADD BOTS
-    IF IN GameState() ,
-
-    playerWantsToPlayAsBlack = True
-    SET_BLACK_AS_BOT SHOULD BE = FALSE
-
-'''
-
 SET_WHITE_AS_BOT = False
 SET_BLACK_AS_BOT = True
 
 # Define colors
 
-# 1 Green
-
 LIGHT_SQUARE_COLOR = (237, 238, 209)
 DARK_SQUARE_COLOR = (119, 153, 82)
 MOVE_HIGHLIGHT_COLOR = (84, 115, 161)
-POSSIBLE_MOVE_COLOR = (255, 255, 51)
 LAST_MOVE_COLOR = (205, 210, 106)  # the move list's highlight in the light theme (UI['logHighlight'])
 # the board's highlights: the last move and the selected piece's square in one warm yellow (stronger on the
 # selected square), which reads on every board theme
@@ -435,11 +421,11 @@ WINDOW_FOCUS_LOST = getattr(p, 'WINDOWFOCUSLOST', -1)
 WINDOW_FOCUS_GAINED = getattr(p, 'WINDOWFOCUSGAINED', -1)
 KING_FLASH_MS = 600  # a refused move (it would leave the king in check) makes the king's square pulse this long
 KING_FLASH_COLOR = (220, 20, 20)
-# why a move the piece could make is refused (see refusalReason)
 PREMOVE_COLOR = (132, 76, 196)  # the chosen premove's squares: a soft purple that reads on every board theme
 PREMOVE_ALPHA = 150
 PREMOVE_DROPPED = "Premove canceled: no longer legal"
 LOOK_BACK_BANNER = p.Rect(0, 0, BOARD_WIDTH, 36)  # across the top of the board while looking back during a game
+# why a move the piece could make is refused (see refusalReason)
 REFUSED_IN_CHECK = "You're in check: move the king, block, or capture"
 REFUSED_EXPOSES_KING = "That would leave your king in check"
 STRIP_COLOR = (222, 224, 190)
@@ -1062,8 +1048,6 @@ async def main():
     screen.fill(p.Color(UI['panel']))
     # Creating gamestate object calling our constructor
     gs = GameState()
-    if (gs.playerWantsToPlayAsBlack):
-        gs.board = gs.board1
     # if a user makes a move we can ckeck if its in the list of valid moves
     validMoves = gs.getValidMoves()
     moveMade = False  # if user makes a valid moves and the gamestate changes then we should generate new set of valid move
@@ -1254,12 +1238,13 @@ async def main():
     # leaves the review of a finished game and stops its analysis; the game is about to change
     def clearReview():
         nonlocal reviewPly, reviewGs, analysis
-        if analysis is not None and analysis['task'] is not None:
-            analysis['task'].cancel()
-        if analysis is not None and analysis.get('coachTask') is not None:
-            analysis['coachTask'].cancel()
-        if analysis is not None and analysis.get('explainTask') is not None:
-            analysis['explainTask']['task'].cancel()
+        if analysis is not None:
+            if analysis['task'] is not None:
+                analysis['task'].cancel()
+            if analysis.get('coachTask') is not None:
+                analysis['coachTask'].cancel()
+            if analysis.get('explainTask') is not None:
+                analysis['explainTask']['task'].cancel()
         reviewPly = None
         reviewGs = None
         analysis = None
@@ -1280,8 +1265,6 @@ async def main():
             return
         reviewPly = ply
         reviewGs = GameState.fromFen(puzzle['data'].fen) if puzzle is not None else GameState()
-        if reviewGs.playerWantsToPlayAsBlack:
-            reviewGs.board = reviewGs.board1
         for move in gs.moveLog[:ply]:
             reviewGs.makeMove(move)
         reviewGs.getValidMoves()  # sets the check flag for the red king square
@@ -1291,8 +1274,6 @@ async def main():
         try:
             log = list(gs.moveLog)
             board = GameState()
-            if board.playerWantsToPlayAsBlack:
-                board.board = board.board1
             moves = board.getValidMoves()
             history = [board.getPositionKey()]
             for i in range(len(log) + 1):
@@ -1363,12 +1344,16 @@ async def main():
             loadMistakes()
         return None
 
+    # a new mistakeSet (see there), nothing from the account yet
+    def newMistakeSet(source, items, seen, loading):
+        return {'source': source, 'items': items, 'seen': seen, 'loading': loading, 'error': None,
+                'premium': account.isPremium, 'locked': 0, 'nextDue': None}
+
     # asks the account for the mistakes to practise, leaving out those shown already (signed out none are kept)
     def loadMistakes():
         nonlocal mistakeSet
-        mistakeSet = {'source': 'account' if account.signedIn else None, 'items': [],
-                      'seen': mistakeSet['seen'] if mistakeSet is not None else set(), 'loading': account.signedIn,
-                      'error': None, 'premium': account.isPremium, 'locked': 0, 'nextDue': None}
+        mistakeSet = newMistakeSet('account' if account.signedIn else None, [],
+                                   mistakeSet['seen'] if mistakeSet is not None else set(), account.signedIn)
         if not account.signedIn:
             return
         current = mistakeSet
@@ -1416,8 +1401,7 @@ async def main():
     # Practice, after the analysis: the player's mistakes in this game as puzzles, in mode Your mistakes
     def practiseGame():
         nonlocal mistakeSet
-        mistakeSet = {'source': 'game', 'items': list(gameMistakes()), 'seen': set(), 'loading': False,
-                      'error': None, 'premium': account.isPremium, 'locked': 0, 'nextDue': None}
+        mistakeSet = newMistakeSet('game', list(gameMistakes()), set(), False)
         switchMode(MISTAKES_MODE)
 
     # Explain after the game: asks the coach about the shown move of the analyzed game (the answer is kept, per move
@@ -1449,6 +1433,23 @@ async def main():
             return
         puzzle['why'] = {'lang': lang, 'task': asyncio.ensure_future(explainMistake(data, lang))}
         showStatus("Coach is thinking...", 30000)
+
+    # the text of a finished question to the coach, or None: then the status slot says why (nothing when cancelled)
+    def coachAnswer(task):
+        try:
+            text = task.result()
+        except llm.LLMError as error:
+            showStatus(coachErrorText(error), 5000)
+            return None
+        except asyncio.CancelledError:
+            return None
+        except Exception as e:
+            print("Main: the coach failed:", e)
+            showStatus("Coach unavailable", 5000)
+            return None
+        if not text:
+            showStatus("Coach unavailable: no answer", 5000)
+        return text or None
 
     def askCoach():
         if currentModeIndex in PUZZLE_MODES:
@@ -1487,6 +1488,17 @@ async def main():
                 return text, None, lambda: puzzle.update(whyOpen=False)
         return None
 
+    # the coach's words on the hint and the winning try belong to the position the hint was for
+    def dropHintExtras():
+        nonlocal hintIdea, hintIdeaTask, hintAlt, hintAltTask
+        if hintIdeaTask is not None:
+            hintIdeaTask.cancel()
+            hintIdeaTask = None
+        if hintAltTask is not None:
+            hintAltTask.cancel()
+            hintAltTask = None
+        hintIdea = hintAlt = None
+
     # the next puzzle is the same one when the player starts it over; in mode Your mistakes with none on the board,
     # the account is asked again (missed mistakes come back soon)
     def restartPuzzle():
@@ -1510,7 +1522,6 @@ async def main():
 
     # the player's move was right (or mated): the opponent answers, or the puzzle is solved
     def puzzleCorrect(count):
-        nonlocal puzzle
         data = puzzle['data']
         if count >= len(data.moves) or gs.checkmate:
             puzzle['done'] = True
@@ -1536,7 +1547,7 @@ async def main():
     # the puzzle's moves are judged and answered once the move is on the board. In one of the player's mistakes the
     # move of the game is wrong at once, and another than the best is searched (judgeAlternative) while the board waits
     def puzzleStep():
-        nonlocal hintMove, moveMade, animate
+        nonlocal moveMade, animate
         now = p.time.get_ticks()
         data = puzzle['data']
         if puzzle['wait'] is None and not puzzle['done'] and len(gs.moveLog) > puzzle['seen']:
@@ -1631,20 +1642,13 @@ async def main():
     def resetGame(startSound=False):
         nonlocal gs, validMoves, squareSelected, playerClicks, moveMade, animate, gameOver, moveUndone
         nonlocal positionHistory, gameResult, hintMove, hintState, pendingPrompt, moveLogScroll, resultCardHidden
-        nonlocal playerWhiteHuman, playerBlackHuman, timeControl, clocks, clockHistory, lastClockTick
+        nonlocal playerWhiteHuman, playerBlackHuman, timeControl, lastClockTick
         nonlocal gameSaved, savedGameId, gameLoaded, ratingReported, boardFlipped, drag, kingFlash, premove
-        nonlocal endSoundPlayed, lowTimeWarned, puzzle, undoAsked, drawOffered, hintUsedOnline, hintIdea, hintIdeaTask
-        nonlocal hintAlt, hintAltTask, loadedNames
+        nonlocal endSoundPlayed, lowTimeWarned, puzzle, undoAsked, drawOffered, hintUsedOnline, loadedNames
         clearReview()
         clearAnnotations()
         loadedNames = {}
-        if hintIdeaTask is not None:
-            hintIdeaTask.cancel()
-            hintIdeaTask = None
-        if hintAltTask is not None:
-            hintAltTask.cancel()
-            hintAltTask = None
-        hintIdea = hintAlt = None
+        dropHintExtras()
         if puzzle is not None and puzzle['judging'] is not None:
             puzzle['judging'].cancel()
             showStatus("", 0)
@@ -1664,8 +1668,6 @@ async def main():
         gameLoaded = False
         ratingReported = False
         gs = GameState()
-        if gs.playerWantsToPlayAsBlack:
-            gs.board = gs.board1
         validMoves = gs.getValidMoves()
         squareSelected = ()
         playerClicks = []
@@ -1688,9 +1690,7 @@ async def main():
         elif currentModeIndex == 1:
             playerWhiteHuman = playerBlackHuman = True
         timeControl = CLOCK_OPTIONS[clockIndex][1]
-        startMs = timeControl[0] * 1000 if timeControl else 0
-        clocks = {'w': startMs, 'b': startMs}
-        clockHistory = [dict(clocks)]
+        startClocks()
         lastClockTick = p.time.get_ticks()
         if currentModeIndex in PUZZLE_MODES:
             startPuzzle(puzzleNext)
@@ -1698,16 +1698,21 @@ async def main():
         if startSound and not (currentModeIndex == 2 and not networkConnected):
             playSound('game-start')
 
-    # the Mode list, and Practice: another mode starts a new game, and online play leaves its room
-    def switchMode(index):
-        nonlocal currentModeIndex, multiplayerMode, inputBoxActive, roomCode, networkConnected, multiplayerRole
-        currentModeIndex = index
-        multiplayerMode = currentModeIndex == 2
-        inputBoxActive = False
+    # stops listening to the online room, if any, and forgets it
+    def leaveRoom():
+        nonlocal roomCode, networkConnected, multiplayerRole
         net.running = False
         roomCode = ""
         networkConnected = False
         multiplayerRole = None
+
+    # the Mode list, and Practice: another mode starts a new game, and online play leaves its room
+    def switchMode(index):
+        nonlocal currentModeIndex, multiplayerMode, inputBoxActive
+        currentModeIndex = index
+        multiplayerMode = currentModeIndex == 2
+        inputBoxActive = False
+        leaveRoom()
         resetGame(startSound=True)
 
     # the result card's buttons: against the computer the player can also switch sides
@@ -1718,12 +1723,8 @@ async def main():
 
     # Restart button / r key: a new game, and in online play leaving the room so a new one can be hosted
     def restartGame():
-        nonlocal roomCode, networkConnected, multiplayerRole
         if multiplayerMode:
-            net.running = False
-            roomCode = ""
-            networkConnected = False
-            multiplayerRole = None
+            leaveRoom()
         resetGame(startSound=True)
 
     # asks first when that would throw away a game in progress or leave an online room
@@ -1739,6 +1740,13 @@ async def main():
                              'confirm': True}
         else:
             restartGame()
+
+    # both clocks full for a new game of timeControl
+    def startClocks():
+        nonlocal clocks, clockHistory
+        startMs = timeControl[0] * 1000 if timeControl else 0
+        clocks = {'w': startMs, 'b': startMs}
+        clockHistory = [dict(clocks)]
 
     # clocks run from the first move until the game ends
     def clockRunning():
@@ -1757,17 +1765,11 @@ async def main():
     # a piece the player is dragging stays in hand (picked up for a premove, it can be dropped as a move once the
     # opponent has moved); the frame's canDrag check lets go of it if it was captured
     def playMove(move, sound=True):
-        nonlocal validMoves, hintMove, moveLogScroll, kingFlash, hintIdea, hintIdeaTask, hintAlt, hintAltTask
+        nonlocal validMoves, hintMove, moveLogScroll, kingFlash
         lookedBack = reviewPly is not None
         clearReview()  # also returns from looking back
         clearAnnotations()
-        if hintIdeaTask is not None:
-            hintIdeaTask.cancel()
-            hintIdeaTask = None
-        if hintAltTask is not None:
-            hintAltTask.cancel()
-            hintAltTask = None
-        hintIdea = hintAlt = None
+        dropHintExtras()
         kingFlash = None
         chargeClock()
         mover = move.pieceMoved[0]
@@ -1793,16 +1795,10 @@ async def main():
     def takeBack(plies):
         nonlocal moveMade, animate, gameOver, moveUndone, squareSelected, playerClicks
         nonlocal gameResult, hintMove, hintState, clocks, lastClockTick, gameSaved, resultCardHidden, drag, kingFlash
-        nonlocal premove, hintIdea, hintIdeaTask, hintAlt, hintAltTask
+        nonlocal premove
         clearReview()
         clearAnnotations()
-        if hintIdeaTask is not None:
-            hintIdeaTask.cancel()
-            hintIdeaTask = None
-        if hintAltTask is not None:
-            hintAltTask.cancel()
-            hintAltTask = None
-        hintIdea = hintAlt = None
+        dropHintExtras()
         drag = None
         kingFlash = None
         premove = None  # it was chosen for a position that's gone
@@ -1886,11 +1882,25 @@ async def main():
         elif stateOwed is None:
             stateOwed = (reason, p.time.get_ticks())
 
+    # our state for a player who is behind, at most once per SYNC_REPLY_MS (now: ticks)
+    def replySync(now):
+        nonlocal lastSyncReply
+        if now - lastSyncReply > SYNC_REPLY_MS:
+            sendState('sync')
+            lastSyncReply = now
+
     # after every local change to an online game
     def publishChange(reason):
         nonlocal onlineVersion
         onlineVersion += 1
         sendState(reason)
+
+    # online, Undo asks the opponent; their undo may come until they answer
+    def askUndo():
+        nonlocal undoAsked
+        sendOnline({'type': 'undo_request'})
+        undoAsked = True
+        showStatus("Undo request sent")
 
     # a quick chat message (an index into QUICK_CHAT), shown by our own strip too
     def sendChat(index):
@@ -1919,7 +1929,7 @@ async def main():
         return "".join(random.choices(string.ascii_letters + string.digits, k=12))
 
     def startOnlineGame(swapColors=False):  # a new game in the same room, keeping the time control
-        nonlocal onlineGame, onlineVersion, onlineGameId, timeControl, clocks, clockHistory, hostWhite
+        nonlocal onlineGame, onlineVersion, onlineGameId, timeControl, hostWhite
         keptTimeControl = timeControl
         resetGame(startSound=True)
         if swapColors:  # a rematch: each plays the other color
@@ -1930,9 +1940,7 @@ async def main():
         onlineVersion = 0
         onlineGameId = newOnlineGameId()
         timeControl = keptTimeControl
-        startMs = timeControl[0] * 1000 if timeControl else 0
-        clocks = {'w': startMs, 'b': startMs}
-        clockHistory = [dict(clocks)]
+        startClocks()
         sendState('new_game')
 
     def connectOnline(role):
@@ -2103,13 +2111,14 @@ async def main():
         inProgress = not gameOver
         online = currentModeIndex == 2
         alone = opponentAbsent()
+        arrows = {'first': shownPly() > 0, 'prev': shownPly() > 0, 'next': shownPly() < len(gs.moveLog),
+                  'last': shownPly() < len(gs.moveLog)}
         if currentModeIndex in PUZZLE_MODES:
             # explain: one of the player's mistakes, once it was tried (or given up): it tells the best move
             return {'hint': puzzle is not None and not puzzle['done'] and humanTurn, 'skip': puzzle is not None,
                     'explain': (puzzle is not None and isinstance(puzzle['data'], mistakes.Mistake)
                                 and (puzzle['failed'] or puzzle['done']) and puzzle.get('why') is None),
-                    'undo': False, 'save': False, 'load': False, 'analyze': False, 'first': shownPly() > 0,
-                    'prev': shownPly() > 0, 'next': shownPly() < len(gs.moveLog), 'last': shownPly() < len(gs.moveLog)}
+                    'undo': False, 'save': False, 'load': False, 'analyze': False, **arrows}
         return {
             'hint': (inProgress and humanTurn and (not online or networkConnected) and hintState is None
                      and hintsLeft() > 0),
@@ -2124,10 +2133,7 @@ async def main():
             'practice': bool(gameMistakes()),
             'explain': (analysis is not None and analysis['done'] and shownPly() > 0
                         and analysis.get('explainTask') is None),
-            'first': shownPly() > 0,
-            'prev': shownPly() > 0,
-            'next': shownPly() < len(gs.moveLog),
-            'last': shownPly() < len(gs.moveLog),
+            **arrows,
         }
 
     def shownPly():  # number of moves of the position on the board
@@ -2636,7 +2642,6 @@ async def main():
             setAccountMessage("Password changed. Sign in with the new password", 'success')
 
     def openSavedGame(row):
-        nonlocal accountView
         if currentModeIndex == 2:
             setAccountMessage("Leave online play to open a saved game")
             return
@@ -2901,25 +2906,19 @@ async def main():
                     # newer, or the same version told differently: the host's account wins
                     adoptState(newest, joining)
                     lastStateHeard = now
-                elif theirs == mine:
-                    if sameGame:
-                        lastStateHeard = now
-                    elif now - lastSyncReply > SYNC_REPLY_MS:
-                        sendState('sync')
-                        lastSyncReply = now
-                elif now - lastSyncReply > SYNC_REPLY_MS:
-                    # they are behind (a message was lost, or they rejoined): send them the game
-                    sendState('sync')
-                    lastSyncReply = now
+                elif theirs == mine and sameGame:
+                    lastStateHeard = now
+                else:
+                    # they are behind (a message was lost, or they rejoined), or told our version differently and
+                    # ours wins: send them the game
+                    replySync(now)
 
             # requests and offers only count when they come from the opponent about the current position,
             # which also skips stale ones replayed after joining
             for msg in messages:
                 mtype = msg.get('type')
                 if mtype == 'sync_request':
-                    if now - lastSyncReply > SYNC_REPLY_MS:
-                        sendState('sync')
-                        lastSyncReply = now
+                    replySync(now)
                     continue
                 if mtype == 'chat':  # any time in the room, but only fresh ones from the opponent
                     index = incomingChat(msg, opponentRole, net.server_time, joinedAt)
@@ -3273,9 +3272,7 @@ async def main():
                     openDropdown = clicked
                 elif clicked == 'undo':
                     if multiplayerMode and networkConnected:
-                        sendOnline({'type': 'undo_request'})
-                        undoAsked = True
-                        showStatus("Undo request sent")
+                        askUndo()
                     else:
                         playerUndo()
                 elif clicked == 'restart':
@@ -3321,18 +3318,15 @@ async def main():
                 elif clicked == 'invite':
                     copyInviteLink()
                 elif clicked == 'host':
-                    print("DEBUG: Host button clicked.")
                     # a new room, unless one was typed in (the invite's room has its host: the friend)
                     if not roomCode or roomCode == invitedRoom:
                         roomCode = ''.join(random.choices(ROOM_CODE_HOST_CHARACTERS, k=ROOM_CODE_HOST_LENGTH))
                     connectOnline('host')
                     await asyncio.sleep(0)  # yield so poll task can start
                 elif clicked == 'join':
-                    print("DEBUG: Join button clicked.")
                     connectOnline('client')
                     await asyncio.sleep(0)  # yield so poll task can start
                 elif clicked == 'rejoin':
-                    print("DEBUG: Rejoin button clicked.")
                     roomCode = savedSession['room']
                     connectOnline(savedSession['role'])
                     showStatus("Rejoining room " + roomCode)
@@ -3502,9 +3496,7 @@ async def main():
                 if e.key == p.K_z:  # undo when z is pressed
                     if multiplayerMode and networkConnected:
                         if controlStates()['undo']:
-                            sendOnline({'type': 'undo_request'})
-                            undoAsked = True
-                            showStatus("Undo request sent")
+                            askUndo()
                         continue
                     playerUndo()
                 if e.key == p.K_r:  # reset board when 'r' is pressed
@@ -3736,40 +3728,20 @@ async def main():
         # player is still looking at that move
         if analysis is not None and analysis.get('explainTask') is not None and analysis['explainTask']['task'].done():
             asked, analysis['explainTask'] = analysis['explainTask'], None
-            try:
-                text = asked['task'].result()
-                if text:
-                    analysis['explained'][(asked['ply'], asked['lang'])] = text
-                    if shownPly() == asked['ply']:
-                        analysis['explainOpen'], analysis['coachOpen'] = asked['ply'], False
-                else:
-                    showStatus("Coach unavailable: no answer", 5000)
-            except llm.LLMError as error:
-                showStatus(coachErrorText(error), 5000)
-            except asyncio.CancelledError:
-                pass
-            except Exception as e:
-                print("Main: the coach failed:", e)
-                showStatus("Coach unavailable", 5000)
+            text = coachAnswer(asked['task'])
+            if text:
+                analysis['explained'][(asked['ply'], asked['lang'])] = text
+                if shownPly() == asked['ply']:
+                    analysis['explainOpen'], analysis['coachOpen'] = asked['ply'], False
         # and about one of the player's mistakes
         if puzzle is not None and puzzle.get('why') is not None and puzzle['why']['task'].done():
             asked, puzzle['why'] = puzzle['why'], None
             if statusText == "Coach is thinking...":  # not a newer message
                 showStatus("", 0)
-            try:
-                text = asked['task'].result()
-                if text:
-                    mistakeNotes[(puzzle['data'].key, asked['lang'])] = text
-                    puzzle['whyOpen'] = True
-                else:
-                    showStatus("Coach unavailable: no answer", 5000)
-            except llm.LLMError as error:
-                showStatus(coachErrorText(error), 5000)
-            except asyncio.CancelledError:
-                pass
-            except Exception as e:
-                print("Main: the coach failed:", e)
-                showStatus("Coach unavailable", 5000)
+            text = coachAnswer(asked['task'])
+            if text:
+                mistakeNotes[(puzzle['data'].key, asked['lang'])] = text
+                puzzle['whyOpen'] = True
         # strategic hint explanation from the coach
         if hintIdeaTask is not None and hintIdeaTask.done():
             task, hintIdeaTask = hintIdeaTask, None
@@ -3777,7 +3749,7 @@ async def main():
                 text = task.result()
                 if text and hintMove is not None and not gameOver and reviewPly is None:
                     hintIdea = {'text': text, 'san': gs.getSan(hintMove, validMoves) if validMoves else "", 'open': True}
-            except (asyncio.CancelledError, Exception) as e:
+            except (asyncio.CancelledError, Exception):
                 pass
         # and, in a drawish position, Stockfish's winning try with the coach's explanation of it
         if hintAltTask is not None and hintAltTask.done():
@@ -3786,7 +3758,7 @@ async def main():
                 found = task.result()
                 if found and hintMove is not None and not gameOver and reviewPly is None:
                     hintAlt = found
-            except (asyncio.CancelledError, Exception) as e:
+            except (asyncio.CancelledError, Exception):
                 pass
         if (gameOver and not gameSaved and not gameLoaded and account.signedIn and gs.moveLog
                 and (currentModeIndex != 2 or liveGameId == onlineGameId)):
@@ -4357,11 +4329,16 @@ def pasteRoomCode(field, text):
         field.insert(code)
 
 
+# the name=value pairs after the # of the page's address
+def hashValues(hashText):
+    return dict(parse_qsl(str(hashText or "").lstrip('#'), keep_blank_values=True))
+
+
 # what a password reset link put after the # of the page's address: {'token', 'refresh'} for choosing a new
 # password (and 'email', the account it is for, when the token names it), {'error'} for a link that expired or
 # was used, None for anything else. Anyone can make such an address, so its error text is never shown
 def resetLinkFromHash(hashText):
-    values = dict(parse_qsl(str(hashText or "").lstrip('#'), keep_blank_values=True))
+    values = hashValues(hashText)
     if values.get('type') == 'recovery' and values.get('access_token'):
         link = {'token': values['access_token'], 'refresh': values.get('refresh_token') or None}
         email = tokenEmail(values['access_token'])
@@ -4377,7 +4354,7 @@ def resetLinkFromHash(hashText):
 
 # whether the # of the page's address carries a sign-in (an email link's tokens: reset, confirmation, ...)
 def hashHasSignIn(hashText):
-    values = dict(parse_qsl(str(hashText or "").lstrip('#'), keep_blank_values=True))
+    values = hashValues(hashText)
     return bool(values.get('access_token') or values.get('refresh_token'))
 
 
@@ -4733,10 +4710,6 @@ def drawAccountWindow(screen, view, fields, focus, message, busy, account, rows,
 
 def countGames(count):
     return "%d game%s" % (count, "" if count == 1 else "s")
-
-
-def formatRecord(record):
-    return "%d won, %d lost, %d drawn" % (record['won'], record['lost'], record['drawn'])
 
 
 # a saved game's result from the player's side
@@ -5238,7 +5211,6 @@ def tintSquare(screen, row, col, color, alpha, flip=False):
 
 
 def drawSquare(screen, flip=False):
-    global colors
     colors = [p.Color(BOARD_COLORS[0]), p.Color(BOARD_COLORS[1])]
     for row in range(DIMENSION):
         for col in range(DIMENSION):
@@ -5251,8 +5223,7 @@ def drawSquare(screen, flip=False):
     # Draw rank and file labels, each in the color of the other kind of square so it stands out
     for row in range(DIMENSION):
         # Draw rank labels (1 to 8 from bottom, or 8 to 1 when flipped)
-        rank_num = (row + 1) if flip else (8 - row)
-        rank_text = str(rank_num)
+        rank_text = str((row + 1) if flip else (8 - row))
         text_color = BOARD_COLORS[1] if row % 2 == 0 else BOARD_COLORS[0]
         text_obj = get_text_surface(rank_text, scaled(COORD_SIZE), text_color, True)
         text_loc = p.Rect(0, row * SQ_SIZE, SQ_SIZE, SQ_SIZE).move(4, 2)
@@ -5260,13 +5231,11 @@ def drawSquare(screen, flip=False):
 
     for col in range(DIMENSION):
         # Draw file labels (a-h left to right, or h-a when flipped)
-        file_char = chr(ord('h') - col) if flip else chr(ord('a') + col)
-        file_text = file_char
+        file_text = chr(ord('h') - col) if flip else chr(ord('a') + col)
         text_color = BOARD_COLORS[1] if (7 + col) % 2 == 0 else BOARD_COLORS[0]
         text_obj = get_text_surface(file_text, scaled(COORD_SIZE), text_color, True)
         text_loc = p.Rect(col * SQ_SIZE, 7 * SQ_SIZE, SQ_SIZE, SQ_SIZE).move(SQ_SIZE - text_obj.get_width() - 4, SQ_SIZE - text_obj.get_height() - 2)
         screen.blit(text_obj, text_loc)
-
 
 
 # True when squareSelected holds a piece of the side to move (only then are it and its moves highlighted)
@@ -5803,6 +5772,12 @@ def graphChart(rect):
     return rect.inflate(-2 * GRAPH_PADDING, -2 * GRAPH_PADDING)
 
 
+# the frame of the evaluation graph, the review info and the coach's card
+def drawInfoBox(screen, rect):
+    p.draw.rect(screen, p.Color(UI['infoBox']), rect, border_radius=BUTTON_RADIUS)
+    p.draw.rect(screen, p.Color(UI['infoBoxBorder']), rect, 1, border_radius=BUTTON_RADIUS)
+
+
 # x of a ply (0 = the start position, plies = the final one) on the graph
 def graphX(rect, ply, plies):
     chart = graphChart(rect)
@@ -5826,8 +5801,7 @@ def graphPly(rect, plies, x):
 # evals: the analysis's evaluations so far (one per ply from the start); plies: the moves of the game;
 # marks: ply -> (mark, loss) (a mark's dot sits on the position after its move); shownPly: the position on the board
 def drawEvalGraph(screen, rect, evals, plies, marks, shownPly, done=True):
-    p.draw.rect(screen, p.Color(UI['infoBox']), rect, border_radius=BUTTON_RADIUS)
-    p.draw.rect(screen, p.Color(UI['infoBoxBorder']), rect, 1, border_radius=BUTTON_RADIUS)
+    drawInfoBox(screen, rect)
     chart = graphChart(rect)
     middle = graphY(rect, 0)
     if evals:
@@ -5897,8 +5871,7 @@ def analysisSummary(marks, compact=False):
 # result: the game's result text, shown at the final position (the result card may be hidden)
 def drawReviewInfo(screen, rect, moveLog, ply, analysis, marks, isCheckmate, result=None, figurines=None,
                    blackFirst=False):
-    p.draw.rect(screen, p.Color(UI['infoBox']), rect, border_radius=BUTTON_RADIUS)
-    p.draw.rect(screen, p.Color(UI['infoBoxBorder']), rect, 1, border_radius=BUTTON_RADIUS)
+    drawInfoBox(screen, rect)
     evals = analysis['evals'] if analysis else []
     after = "   Checkmate" if isCheckmate else "   Eval " + formatEval(evals[ply]) if ply < len(evals) else ""
     # the first line: "After 12. Nf3   Eval +0.3", the move in figurines when they're on; it shrinks to fit
@@ -5942,8 +5915,7 @@ def drawReviewInfo(screen, rect, moveLog, ply, analysis, marks, isCheckmate, res
 # the coach's explanation in a box (title, text and "Close"); the text shrinks to fit and ends in "..." if it still
 # doesn't
 def drawCoachCard(screen, rect, text, note=None):
-    p.draw.rect(screen, p.Color(UI['infoBox']), rect, border_radius=BUTTON_RADIUS)
-    p.draw.rect(screen, p.Color(UI['infoBoxBorder']), rect, 1, border_radius=BUTTON_RADIUS)
+    drawInfoBox(screen, rect)
     inset = scaled(8)
     title = get_text_surface("Coach", scaled(17), UI['text'], True)
     screen.blit(title, (rect.x + inset, rect.y + scaled(5)))
@@ -6479,10 +6451,8 @@ def formatEval(score):
     return "%+.1f" % score
 
 
-
 # animating a move
 async def animateMove(move, screen, board, clock, flip=False):
-    global colors
     # change in row, col
     deltaRow = move.endRow - move.startRow
     deltaCol = move.endCol - move.startCol
@@ -6503,8 +6473,7 @@ async def animateMove(move, screen, board, clock, flip=False):
         drawPieces(screen, board, flip)
 
         # erase the piece moved from its ending squares
-        color = colors[(move.endRow + move.endCol) %
-                       2]  # get color of the square
+        color = p.Color(BOARD_COLORS[(move.endRow + move.endCol) % 2])  # get color of the square
 
         draw_end_row = (7 - move.endRow) if flip else move.endRow
         draw_end_col = (7 - move.endCol) if flip else move.endCol
@@ -6732,7 +6701,7 @@ def incomingChat(msg, opponentRole, serverTime, joinedAt):
     index, sent = msg.get('id'), msg.get('_time')
     if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(QUICK_CHAT):
         return None
-    if isinstance(sent, bool) or not isinstance(sent, (int, float)) or not isinstance(serverTime, (int, float)):
+    if not isNumber(sent) or not isinstance(serverTime, (int, float)):
         return None
     if not isinstance(joinedAt, (int, float)) or sent < joinedAt - CHAT_FRESH_SECONDS:
         return None
@@ -6853,8 +6822,6 @@ def drawLookBackBanner(screen, text):
 # a separate GameState with the same moves, for searching in the background while gs stays on screen
 def copyGame(gs):
     board = GameState()
-    if board.playerWantsToPlayAsBlack:
-        board.board = board.board1
     for move in gs.moveLog:
         board.makeMove(move)
     return board
@@ -6938,7 +6905,6 @@ def timeoutResult(gs, flagged):
     if winner == 'w':
         return ('White wins on time', '1-0')
     return ('Black wins on time', '0-1')
-
 
 
 setLayout('landscape')  # the live LAYOUT (see Layout): here, as it reads constants from all over the module
