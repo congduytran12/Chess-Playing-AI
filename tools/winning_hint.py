@@ -6,7 +6,8 @@ import atexit
 
 import chessAi
 import stockfish
-from stockfish import (ALTERNATIVE_LINES, ALTERNATIVE_MARGIN, LEVEL_ELO, PIECE_WEIGHT, REPETITION_MARGIN, alternativeHolds, checkAlternativeDetailed, moveCodes, nonRepetitionMoves, searchHintPosition, stockfishChoice)
+from stockfish import (ALTERNATIVE_LINES, ALTERNATIVE_MARGIN, LEVEL_ELO, PIECE_WEIGHT, REPETITION_MARGIN, alternativeHolds,
+                       checkAlternativeDetailed, moveCodes, nonRepetitionMoves, searchHintPosition, stockfishChoice)
 
 # the opponent model of the hint that plays for a win (searchWinningHint): the computer's own build and settings, kept
 # apart from stockfish.engine so a prediction never touches the computer's hash; it starts on the first hint that uses it
@@ -186,11 +187,15 @@ def allowsRepetitionClaim(gs, move, history):
         gs.getValidMoves()
 
 
+def ownScore(cand):
+    """A candidate's score (pawns): its search of its own when it had one, else the multi-line search's."""
+    return cand['verified'] if cand.get('verified') is not None else cand['multiScore']
+
+
 def candidateWorth(cand, best, quiet):
     """A candidate's worth for pickWinningMove (per mille), and its draw-adjusted wdl."""
     wdl = cand['wdl'] or (0, 1000, 0)
-    if cand.get('endsInDraw') or (cand.get('allowsClaim') and (cand.get('verified') if cand.get('verified')
-                                                               is not None else cand['multiScore']) > REPETITION_MARGIN):
+    if cand.get('endsInDraw') or (cand.get('allowsClaim') and ownScore(cand) > REPETITION_MARGIN):
         wdl = (0, 1000, 0)
     worth = utility(wdl, best)
     if cand.get('repeats') and best >= 0:
@@ -249,7 +254,7 @@ EXPLOIT_MIN = 0.3  # pawns the predicted reply must give away before it counts a
 EXPLOIT_MAX = 150  # per mille: the largest bonus
 
 
-async def predictReply(gs, move, level, history=(), fraction=PREDICT_FRACTION):
+async def predictReply(gs, move, level, history=()):
     """The computer's predicted reply (a Move) to move at level, by the predictor and findBestMove's rules
     (stockfishChoice), or None: the move ends the game or the predictor can't answer. gs is played on and set back."""
     if not await predictor.ready(0):
@@ -264,7 +269,7 @@ async def predictReply(gs, move, level, history=(), fraction=PREDICT_FRACTION):
         seen = list(history) + [gs.getPositionKey()]
         candidates = nonRepetitionMoves(gs, validMoves, seen)
         chosen = await stockfishChoice(predictor, gs, validMoves, candidates, level,
-                                       chessAi.LEVELS[level][1] * fraction)
+                                       chessAi.LEVELS[level][1] * PREDICT_FRACTION)
         return chosen[0] if chosen else None
     finally:
         gs.undoMove()
@@ -304,8 +309,7 @@ def exploitBonus(cand, best):
     if after is None or afterWdl is None or (cand.get('expected') is not None
                                              and cand.get('predicted') == cand['expected']):
         return 0
-    own = cand['verified'] if cand.get('verified') is not None else cand['multiScore']
-    if after - own < EXPLOIT_MIN:
+    if after - ownScore(cand) < EXPLOIT_MIN:
         return 0
     gain = utility(afterWdl, best) - utility(cand['wdl'] or (0, 1000, 0), best)
     return max(0, min(EXPLOIT_MAX, round(gain)))
@@ -344,7 +348,7 @@ def misjudgeBonus(cand):
     view = cand.get('computerView')
     if view is None or abs(view) >= chessAi.MATE_THRESHOLD:
         return 0
-    own = cand['verified'] if cand.get('verified') is not None else cand['multiScore']
+    own = ownScore(cand)
     if abs(own) >= chessAi.MATE_THRESHOLD:
         return 0
     return max(0, min(MISJUDGE_MAX, round(MISJUDGE_WEIGHT * (own - view - MISJUDGE_MIN))))
@@ -412,10 +416,11 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
     if cands[0]['wdl'] is None:
         return plain
     margin = winMargin(phase, top)
+    # the best move and the alternatives within the margin
+    playable = [c for c in cands if c['isBest'] or (c['multiScore'] >= top - margin
+                                                    and abs(c['multiScore']) < chessAi.MATE_THRESHOLD)]
     if opponent in PREDICT_LEVELS and await predictor.ready(0):
-        # the computer's predicted reply to the best move and to the alternatives within the margin
-        playable = [c for c in cands if c['isBest'] or (c['multiScore'] >= top - margin
-                                                        and abs(c['multiScore']) < chessAi.MATE_THRESHOLD)]
+        # the computer's predicted reply to each
         for cand in playable[:PREDICT_LINES]:
             reply = await predictReply(gs, cand['move'], opponent, history)
             if reply is None:
@@ -426,17 +431,16 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
             cand['trapBonus'] = exploitBonus(cand, top)
     if (steer and opponent is not None and phase in MISJUDGE_PHASES and len(chessAi.LEVELS) > opponent >= 0
             and await predictor.ready(0)):
-        playable = [c for c in cands if c['isBest'] or (c['multiScore'] >= top - margin
-                                                        and abs(c['multiScore']) < chessAi.MATE_THRESHOLD)]
         for cand in playable[:MISJUDGE_LINES]:
             cand['computerView'] = await computerView(gs, cand['move'], opponent)
             cand['misjudgeBonus'] = misjudgeBonus(cand)
     # search again only the alternatives that could be played: within the margin and, on their multi-line chances
     # (and the computer's predicted reply), worth more than the best move
-    bestWorth, _ = candidateWorth(dict(cands[0], phase=phase), top, quiet)
-    hopeful = [c for c in cands[1:] if c['multiScore'] >= top - margin and abs(c['multiScore']) < chessAi.MATE_THRESHOLD
-               and candidateWorth(dict(c, phase=phase), top, quiet)[0] >= bestWorth + SWITCH_MIN]
-    hopeful.sort(key=lambda c: -candidateWorth(dict(c, phase=phase), top, quiet)[0])
+    def worth(c):
+        return candidateWorth(dict(c, phase=phase), top, quiet)[0]
+    bestWorth = worth(cands[0])
+    hopeful = [c for c in playable if not c['isBest'] and worth(c) >= bestWorth + SWITCH_MIN]
+    hopeful.sort(key=lambda c: -worth(c))
     for cand in hopeful[:shares['checks']]:
         spent += seconds * shares['verify']
         verified, wdl, reply = await checkAlternativeDetailed(gs, cand['move'], seconds * shares['verify'])
@@ -466,8 +470,7 @@ async def searchWinningHint(gs, validMoves, seconds, history=(), opponent=None, 
             reason = 'keep'  # played to keep the pieces (or out of a drawish ending), not for Stockfish's own chances
         else:
             reason = 'drift' if chosen['pawnPush'] and quiet >= DRIFT_PLIES else 'winning'
-    return {'move': chosen['move'], 'score': chosen['verified'] if chosen['verified'] is not None
-            else chosen['multiScore'], 'best': cands[0]['move'], 'bestScore': top, 'wdl': chosen['wdl'],
+    return {'move': chosen['move'], 'score': ownScore(chosen), 'best': cands[0]['move'], 'bestScore': top, 'wdl': chosen['wdl'],
             'reason': reason, 'predicted': chosen.get('predicted'), 'trapBonus': chosen.get('trapBonus', 0),
             'misjudgeBonus': chosen.get('misjudgeBonus', 0), 'spentSeconds': spent,
             'keepPenalty': chosen.get('keepPenalty', 0) if KEEP_LEVEL[0] <= top <= KEEP_LEVEL[1] else 0}  # if it counted

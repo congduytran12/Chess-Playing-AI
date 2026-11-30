@@ -16,7 +16,7 @@ the load changing any search. --scale multiplies every search's seconds.
     python tools/hint_match.py compare RUN_A RUN_B
 
 Each game starts from an opening (--openings: book6, the opening book's distinct first 6 plies, each played with both
-colours; startpos; or file:PATH, one line of SAN per opening), runs in a process of its own and is written to a run
+colours; book2, their first 2 plies; startpos; or file:PATH, one line of SAN per opening), runs in a process of its own and is written to a run
 folder under tools/hint_match_runs/ (git-ignored) that --resume continues. --record adds the result to
 tools/hint_match_results.md. --sprt P0,P1 stops starting games once a sequential test on the hint's wins decides.
 """
@@ -59,6 +59,12 @@ POLICY_CONFIG = {
     'keep-game': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'keep': True, 'budget': 'game'},
 }
 POLICIES = tuple(POLICY_CONFIG)
+
+
+def usesPredictor(policy):
+    """Whether the policy asks winning_hint.predictor about the computer's replies or its view of a position."""
+    return bool(POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'))
+
 PROFILES = ('browser', 'desktop')
 OPENING_PLIES = 6
 MAX_PLIES = 300  # a game this long is adjudicated a draw
@@ -196,6 +202,11 @@ def loadCalibration(path):
         raise SystemExit("no calibration at %s: run `hint_match.py calibrate` on an idle machine first" % path)
 
 
+def closeEngines():
+    for e in (stockfish.engine, stockfish.hintEngine, winning_hint.predictor):
+        e.close()
+
+
 def setUpEngines(profile, hintThreads, budget, calibration, hintNps=None):
     """hintNps: the hint's nodes per second (--budget nodes), in place of the native engine's calibrated speed, to
     give it the browser's speed (its WASM build is slower than the native one)."""
@@ -235,8 +246,8 @@ async def hintMove(policy, gs, moves, history, scale):
     seconds = (5.0 if config['hint'] == 'fixed' else stockfish.hintSeconds(gs, moves)) * scale
     if config.get('winSeeking'):
         found = await winning_hint.searchWinningHint(gs, moves, seconds, history=history,
-                                                  opponent=IMPOSSIBLE if config.get('predict') or config.get('steer')
-                                                  else None, steer=bool(config.get('steer')),
+                                                  opponent=IMPOSSIBLE if usesPredictor(policy) else None,
+                                                  steer=bool(config.get('steer')),
                                                   keep=bool(config.get('keep')),
                                                   budget=config.get('budget', 'full'))
         return {'move': found['move'], 'seconds': seconds, 'score': found['score'], 'best': found['best'],
@@ -276,7 +287,8 @@ def traceSummary(plies):
     """Summary fields of a game's per-ply trace (see playGame): the hint's highest eval and the ply it came at, its
     highest chance of winning (per mille), the first ply its eval fell back to EDGE_GONE after reaching EDGE (None:
     it never had the edge or kept it), how many moves it played other than Stockfish's best, and the material left."""
-    hint = [p for p in plies if p['side'] == 'hint' and p['eval'] is not None]
+    hintPlies = [p for p in plies if p['side'] == 'hint']
+    hint = [p for p in hintPlies if p['eval'] is not None]
     peak = max(hint, key=lambda p: p['eval'], default=None)
     lost, reached = None, False
     for p in hint:
@@ -291,13 +303,13 @@ def traceSummary(plies):
     predicted = [(p, plies[i + 1]) for i, p in enumerate(plies[:-1]) if p['side'] == 'hint' and p.get('predicted')]
     return {'maxHintEval': peak['eval'] if peak else None, 'maxHintEvalPly': peak['ply'] if peak else None,
             'maxWinPermille': max(wins, default=None), 'edgeLostPly': lost,
-            'notBest': sum(1 for p in plies if p['side'] == 'hint' and p['move'] != p.get('best')),
+            'notBest': sum(1 for p in hintPlies if p['move'] != p.get('best')),
             'materialAtEnd': last['material'] if last else None, 'pawnsAtEnd': last['pawns'] if last else None,
             'predictions': len(predicted), 'predictionsRight': sum(1 for p, reply in predicted
                                                                  if reply['move'] == p['predicted']),
-            'exploits': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'exploit'),
-            'steers': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'steer'),
-            'keeps': sum(1 for p in plies if p['side'] == 'hint' and p.get('reason') == 'keep'),
+            'exploits': sum(1 for p in hintPlies if p.get('reason') == 'exploit'),
+            'steers': sum(1 for p in hintPlies if p.get('reason') == 'steer'),
+            'keeps': sum(1 for p in hintPlies if p.get('reason') == 'keep'),
             'spentRatioMean': round(sum(ratios) / len(ratios), 2) if ratios else None,
             'spentRatioMax': round(max(ratios), 2) if ratios else None}
 
@@ -308,9 +320,11 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
     chessAi.LEVELS[IMPOSSIBLE] = (name, seconds * scale) + tuple(chessAi.LEVELS[IMPOSSIBLE][2:])
     if not (await stockfish.engine.ready(60) and await stockfish.hintEngine.ready(60)):
         raise SystemExit("Stockfish did not start")
-    if ((POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'))
-            and not await winning_hint.predictor.ready(60)):
-        raise SystemExit("the predictor did not start")
+    needed = [stockfish.engine, stockfish.hintEngine]
+    if usesPredictor(policy):
+        if not await winning_hint.predictor.ready(60):
+            raise SystemExit("the predictor did not start")
+        needed.append(winning_hint.predictor)
     computerName = stockfish.engine.name
     gs = GameState()
     history = [gs.getPositionKey()]
@@ -321,16 +335,12 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
         sans.append(gs.getSan(move, moves))
         gs.makeMove(move)
         history.append(gs.getPositionKey())
-    needed = [stockfish.engine, stockfish.hintEngine]
-    if POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'):
-        needed.append(winning_hint.predictor)
     started = time.time()
     while True:
         # an engine that stopped answering leaves its moves to a fallback (the hint's to the computer's own engine),
         # which isn't the game being measured: no result, so --resume plays it again
         if any(e.state != 'ready' for e in needed):
-            for e in (stockfish.engine, stockfish.hintEngine, winning_hint.predictor):
-                e.close()
+            closeEngines()
             raise SystemExit("an engine stopped answering at ply %d: the game is not counted" % len(sans))
         moves = gs.getValidMoves()
         ended = outcome(gs, moves, history)
@@ -370,9 +380,7 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
         entry['ply'] = len(sans)
         entry['material'], entry['pawns'] = material(gs)
         plies.append(entry)
-    stockfish.engine.close()
-    stockfish.hintEngine.close()
-    winning_hint.predictor.close()
+    closeEngines()
     result, reason = ended
     hintScore = {'1-0': 1.0, '0-1': 0.0}.get(result, 0.5)
     if hintColor == 'b':
@@ -486,12 +494,16 @@ def summary(games, label):
                100 * score / max(1, n), ', '.join('%s %d' % kv for kv in sorted(reasons.items())) or 'none'))
 
 
+def gitCommit(*options):
+    return subprocess.run(['git', '-C', ROOT, 'rev-parse'] + list(options) + ['HEAD'], capture_output=True,
+                          text=True).stdout.strip()
+
+
 def record(folder, settings, games, verdict, minutes):
     wins, draws, losses = tally(games)
     n = len(games)
     low, high = wilson(wins, n)
-    commit = subprocess.run(['git', '-C', ROOT, 'rev-parse', '--short', 'HEAD'], capture_output=True,
-                            text=True).stdout.strip()
+    commit = gitCommit('--short')
     mean = sum(g['meanHintSeconds'] for g in games) / max(1, n)
     row = ('| %s | %s | %s | %s | %s | %s | %s | %d | +%d =%d -%d | %.0f%% (%.0f-%.0f%%) | %.1f%% | %s | %.1f | %.0f | %s |'
            % (datetime.date.today().isoformat(), commit, settings['policy'], settings['profile'],
@@ -521,10 +533,11 @@ Lite WASM run by Node; desktop: the native full net on one thread. The hint is t
 def orchestrate(args):
     calibrationPath = args.calibration
     if args.resume:  # a resumed run keeps its own budget and hint threads, whatever the command line says
-        with open(os.path.join(args.resume, 'run.json'), encoding='utf-8') as f:
-            saved = json.load(f)
-        args.budget, args.hint_threads = saved['budget'], saved['hintThreads']
-        calibrationPath = saved.get('calibration') or calibrationPath
+        folder = args.resume
+        with open(os.path.join(folder, 'run.json'), encoding='utf-8') as f:
+            settings = json.load(f)
+        args.budget, args.hint_threads = settings['budget'], settings['hintThreads']
+        calibrationPath = settings.get('calibration') or calibrationPath
     if args.budget == 'nodes':
         loadCalibration(calibrationPath)  # fail now, not in every game
     elif args.parallel * (args.hint_threads + 1) > (os.cpu_count() or 1) and not args.force:
@@ -532,9 +545,6 @@ def orchestrate(args):
                          "the computer. Use --budget nodes, fewer --parallel, or --force"
                          % (args.parallel, args.hint_threads, os.cpu_count() or 1))
     if args.resume:
-        folder = args.resume
-        with open(os.path.join(folder, 'run.json'), encoding='utf-8') as f:
-            settings = json.load(f)
         if args.games and args.games > settings['games']:
             settings['stages'] = (settings.get('stages') or [settings['games']]) + [args.games]
             settings['games'] = args.games
@@ -554,8 +564,7 @@ def orchestrate(args):
         settings = {'policy': args.policy, 'profile': args.profile, 'budget': args.budget, 'scale': args.scale,
                     'openings': args.openings, 'games': args.games or 64, 'hintThreads': args.hint_threads,
                     'calibration': calibrationPath if args.budget == 'nodes' else None, 'hintNps': args.hint_nps,
-                    'commit': subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True,
-                                             text=True).stdout.strip(),
+                    'commit': gitCommit(),
                     'machine': platform.processor() or platform.machine(), 'cores': os.cpu_count()}
         with open(os.path.join(folder, 'run.json'), 'w', encoding='utf-8') as f:
             json.dump(settings, f, indent=1)

@@ -271,7 +271,7 @@ def say(**data):
     print('E2E ' + json.dumps(data), flush=True)
 
 
-async def player(role, relayPort, apiPort, folder, games):
+async def player(role, folder, games):
     import pygame as p
     import main
     from engine import GameState
@@ -279,7 +279,6 @@ async def player(role, relayPort, apiPort, folder, games):
     main.GAME_VIEW = view = {}
     main.CLOCK_OPTIONS.append(("0+0", (5, 0)))  # five seconds each, for the last game
     name, email = ACCOUNTS[role]
-    mouse = MOUSE
     SQ = main.SQ_SIZE
 
     async def wait(label, condition, seconds=60):
@@ -291,7 +290,7 @@ async def player(role, relayPort, apiPort, folder, games):
         raise AssertionError('%s: timed out waiting for %s (view: %s)' % (role, label, view))
 
     def post(pos):
-        mouse[0] = pos
+        MOUSE[0] = pos
         p.event.post(p.event.Event(p.MOUSEBUTTONDOWN, button=1, pos=pos))
 
     async def click(pos, after=0.25):
@@ -405,12 +404,8 @@ async def player(role, relayPort, apiPort, folder, games):
             await wait('the undo', lambda: len(view['moves']) < before, 15)
             script = view['moves'] + after.split()
             await follow(len(script))
-        end = scenario['end']
-        if end == 'mate':
-            pass
-        elif end == 'flag':
-            pass
-        elif end[0] == 'resign':
+        end = scenario['end']  # 'mate' and 'flag': the rules end the game
+        if end[0] == 'resign':
             if color == end[1]:
                 await click(layout()['resign'].center, 0.3)
                 await wait('the question', lambda: view['prompt'] == 'resign', 10)
@@ -427,7 +422,7 @@ async def player(role, relayPort, apiPort, folder, games):
         say(event='game', index=index + 1, name=scenario['name'], who=role, color=color, moves=moves, result=result,
             hint=hinted)
 
-    async def next_game(index, via):
+    async def nextGame(via):
         """After the game: the next one is started the way its scenario says (the host clicks the result card)."""
         if via == 'room':
             await click(layout()['restart'].center, 0.4)
@@ -448,7 +443,7 @@ async def player(role, relayPort, apiPort, folder, games):
             await playGame(index, scenario, expected)
             if index + 1 < games:
                 nextVia = SCENARIOS[index + 1].get('via')
-                await next_game(index, nextVia)
+                await nextGame(nextVia)
                 expected = 0 if nextVia == 'room' else expected + 1
         await asyncio.sleep(3)
         say(event='done', who=role, rating=account.profile['rating'], games=account.profile['rated_games'])
@@ -458,13 +453,11 @@ async def player(role, relayPort, apiPort, folder, games):
     p.event.post(p.event.Event(p.QUIT))
 
 
-def runPlayer(role, relayPort, apiPort, folder, games):
-    import asyncio as aio
+def runPlayer(role, folder, games):
     sys.path.insert(0, GAME)
     os.chdir(GAME)
     import pygame as p
     p.init()
-    MOUSE[0] = (0, 0)
     p.mouse.get_pos = lambda: MOUSE[0]  # the game reads the pointer, not the events' positions
     import settings
     settings.put('seenHelp', True)  # How to play opens by itself on the first visit
@@ -472,8 +465,8 @@ def runPlayer(role, relayPort, apiPort, folder, games):
     import main
 
     async def both():
-        await aio.gather(main.main(), player(role, relayPort, apiPort, folder, games))
-    aio.run(both())
+        await asyncio.gather(main.main(), player(role, folder, games))
+    asyncio.run(both())
 
 
 # ------------------------------------------------------------------------------------------ the orchestrator
@@ -497,9 +490,9 @@ def orchestrate(games):
     relayPort, apiPort = freePort(), freePort()
     folder = tempfile.mkdtemp(prefix='chess-e2e-')
     me = [sys.executable, os.path.abspath(__file__)]
-    background = [subprocess.Popen(me + ['relay', str(int(relayPort))], shell=False,
+    background = [subprocess.Popen(me + ['relay', str(relayPort)], shell=False,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-                  subprocess.Popen(me + ['api', str(int(apiPort))], shell=False,
+                  subprocess.Popen(me + ['api', str(apiPort)], shell=False,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
     try:
         waitUp('http://127.0.0.1:%d/stats' % relayPort)
@@ -512,7 +505,7 @@ def orchestrate(games):
                        CHESS_NO_STOCKFISH='1', PYTHONIOENCODING='utf-8', CHESS_NTFY_URL='http://127.0.0.1:%d' % relayPort,
                        CHESS_API_URL='http://127.0.0.1:%d' % apiPort)
             log = open(os.path.join(folder, role + '.log'), 'w', encoding='utf-8')
-            args = ['player', role, str(int(relayPort)), str(int(apiPort)), folder, str(int(games))]
+            args = ['player', role, folder, str(games)]
             players[role] = (subprocess.Popen(me + args, shell=False, stdout=log, stderr=subprocess.STDOUT, env=env),
                              log)
         started = time.time()
@@ -553,7 +546,8 @@ def report(events, debug, stats, games, seconds, folder):
         agree = host['moves'] == guest['moves'] and host['result'] == guest['result'] and host['color'] != guest['color']
         expectedResult = scenario['result']
         right = expectedResult is None or host['result'] == expectedResult
-        if scenario.get('moves') and 'undo' not in scenario and                 host['moves'][:len(scenario['moves'].split())] != scenario['moves'].split():
+        script = scenario.get('moves', '').split()
+        if script and 'undo' not in scenario and host['moves'][:len(script)] != script:
             right = False
         if not agree:
             problems.append('game %d: the clients disagree (%s / %s)' % (index, host, guest))
@@ -600,7 +594,7 @@ if __name__ == '__main__':
     elif len(sys.argv) > 1 and sys.argv[1] == 'api':
         serveApi(int(sys.argv[2]))
     elif len(sys.argv) > 1 and sys.argv[1] == 'player':
-        runPlayer(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], int(sys.argv[6]))
+        runPlayer(sys.argv[2], sys.argv[3], int(sys.argv[4]))
     else:
         count = int(sys.argv[sys.argv.index('--games') + 1]) if '--games' in sys.argv else len(SCENARIOS)
         sys.exit(orchestrate(min(count, len(SCENARIOS))))
