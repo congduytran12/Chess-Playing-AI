@@ -38,6 +38,7 @@ sys.path.insert(0, GAME)
 
 import chessAi  # noqa: E402
 import stockfish  # noqa: E402
+import winning_hint  # noqa: E402
 from engine import GameState  # noqa: E402
 
 # what each policy does on the hint's turn: hint 'fixed' (5 s, the game before adaptive hints) or 'adaptive'
@@ -46,9 +47,9 @@ POLICY_CONFIG = {
     'baseline': {'hint': 'fixed', 'winningTry': False},
     'adaptive': {'hint': 'adaptive', 'winningTry': False},
     'adaptive-wdl': {'hint': 'adaptive', 'winningTry': True},
-    # M1: every hint plays for a win (stockfish.searchWinningHint), with the adaptive seconds
+    # M1: every hint plays for a win (winning_hint.searchWinningHint), with the adaptive seconds
     'win': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True},
-    # M2 B: the same, with the computer's predicted replies (stockfish.predictReply, exploitBonus)
+    # M2 B: the same, with the computer's predicted replies (winning_hint.predictReply, exploitBonus)
     'exploit': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'predict': True},
     # M2 opening choice: the same as 'win', steering toward positions the computer misjudges (misjudgeBonus)
     'steer': {'hint': 'adaptive', 'winningTry': False, 'winSeeking': True, 'steer': True},
@@ -201,10 +202,10 @@ def setUpEngines(profile, hintThreads, budget, calibration, hintNps=None):
     stockfish.engine = stockfish.Engine(computerCommand(profile), threads=1)  # the computer: one thread, usual hash
     stockfish.hintEngine = stockfish.Engine([nativeExecutable()], channel='hint', hint=True, threads=hintThreads)
     # the hint's model of the computer: the same engine and settings, its own process
-    stockfish.predictor = stockfish.Engine(computerCommand(profile), channel='predict', threads=1)
+    winning_hint.predictor = stockfish.Engine(computerCommand(profile), channel='predict', threads=1)
     if budget == 'nodes':
         stockfish.engine.nodesPerSecond = calibration['computer'][profile]
-        stockfish.predictor.nodesPerSecond = calibration['computer'][profile]
+        winning_hint.predictor.nodesPerSecond = calibration['computer'][profile]
         stockfish.hintEngine.nodesPerSecond = hintNps or calibration['hint'][str(hintThreads)]
 
 
@@ -233,7 +234,7 @@ async def hintMove(policy, gs, moves, history, scale):
     config = POLICY_CONFIG[policy]
     seconds = (5.0 if config['hint'] == 'fixed' else stockfish.hintSeconds(gs, moves)) * scale
     if config.get('winSeeking'):
-        found = await stockfish.searchWinningHint(gs, moves, seconds, history=history,
+        found = await winning_hint.searchWinningHint(gs, moves, seconds, history=history,
                                                   opponent=IMPOSSIBLE if config.get('predict') or config.get('steer')
                                                   else None, steer=bool(config.get('steer')),
                                                   keep=bool(config.get('keep')),
@@ -264,7 +265,7 @@ EVAL_CAP = 99.0  # a forced mate's score, as the trace keeps it
 def material(gs):
     """(both sides' piece weight by stockfish.PIECE_WEIGHT, number of pawns) on gs's board."""
     pawns = sum(1 for row in gs.board for square in row if square[1:] == 'p')
-    return stockfish.materialWeight(gs), pawns
+    return winning_hint.materialWeight(gs), pawns
 
 
 def capped(score):
@@ -308,7 +309,7 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
     if not (await stockfish.engine.ready(60) and await stockfish.hintEngine.ready(60)):
         raise SystemExit("Stockfish did not start")
     if ((POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'))
-            and not await stockfish.predictor.ready(60)):
+            and not await winning_hint.predictor.ready(60)):
         raise SystemExit("the predictor did not start")
     computerName = stockfish.engine.name
     gs = GameState()
@@ -322,13 +323,13 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
         history.append(gs.getPositionKey())
     needed = [stockfish.engine, stockfish.hintEngine]
     if POLICY_CONFIG[policy].get('predict') or POLICY_CONFIG[policy].get('steer'):
-        needed.append(stockfish.predictor)
+        needed.append(winning_hint.predictor)
     started = time.time()
     while True:
         # an engine that stopped answering leaves its moves to a fallback (the hint's to the computer's own engine),
         # which isn't the game being measured: no result, so --resume plays it again
         if any(e.state != 'ready' for e in needed):
-            for e in (stockfish.engine, stockfish.hintEngine, stockfish.predictor):
+            for e in (stockfish.engine, stockfish.hintEngine, winning_hint.predictor):
                 e.close()
             raise SystemExit("an engine stopped answering at ply %d: the game is not counted" % len(sans))
         moves = gs.getValidMoves()
@@ -371,7 +372,7 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
         plies.append(entry)
     stockfish.engine.close()
     stockfish.hintEngine.close()
-    stockfish.predictor.close()
+    winning_hint.predictor.close()
     result, reason = ended
     hintScore = {'1-0': 1.0, '0-1': 0.0}.get(result, 0.5)
     if hintColor == 'b':
