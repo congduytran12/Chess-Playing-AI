@@ -3,7 +3,7 @@
 # anything that has no translation stays English. main.py runs every text it renders or measures through tr(), so a
 # language is only a table: lang_vi.py is Vietnamese.
 #
-# A table has 'exact' (English text -> translation) and 'templates': English texts with %s, %d, %+d or %.1f in
+# A table has EXACT (English text -> translation) and TEMPLATES: English texts with %s, %d, %+d or %.1f in
 # them -> translation with {0}, {1}... for the parts that were there (a part that is a text of its own, like White
 # in "Rematch: you play White", is translated too).
 

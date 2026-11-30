@@ -9,19 +9,10 @@
 
 import os
 import re
-import sys
-import json
 import random
 
+import browser
 from engine import GameState
-
-WASM = sys.platform == 'emscripten'
-js = None
-if WASM:
-    try:
-        import js
-    except ImportError:
-        js = None
 
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'puzzles.txt')
 STORAGE_KEY = "chess_ai_puzzles"
@@ -90,13 +81,6 @@ def load():
     return _puzzles
 
 
-def find(puzzleId):
-    for puzzle in load():
-        if puzzle.id == puzzleId:
-            return puzzle
-    return None
-
-
 def pick(rating=None, rng=random):
     """The next puzzle: one not solved yet, near the rating (the player's own by default), or the one nearest
     to it; once all are solved, the solved ones are forgotten and it starts over."""
@@ -123,7 +107,7 @@ def newRating(rating, puzzleRating, solved):
 
 
 def current():
-    """The saved progress (a dict that can be changed; call finish() or save() to keep a change)."""
+    """The saved progress, a dict (finish() and pick() change it and keep the change)."""
     global _saved
     if _saved is None:
         _saved = _clean(_load())
@@ -161,34 +145,9 @@ def finish(puzzle, solved, hinted=False):
     return progress['rating'] - before
 
 
-def save():
-    _store()
-
-
 def _load():
-    try:
-        if WASM:
-            data = js.eval("localStorage.getItem(%s) || ''" % json.dumps(STORAGE_KEY)) if js is not None else ""
-        elif os.path.exists(STORAGE_FILE):
-            with open(STORAGE_FILE) as f:
-                data = f.read()
-        else:
-            data = ""
-        saved = json.loads(str(data)) if data else {}
-    except Exception as e:
-        print("Puzzles: could not read the progress -", e)
-        saved = {}
-    return saved if isinstance(saved, dict) else {}
+    return browser.loadJson(STORAGE_KEY, STORAGE_FILE, ("Puzzles", "the progress"))
 
 
 def _store():
-    data = json.dumps(current())
-    try:
-        if WASM:
-            if js is not None:
-                js.eval("localStorage.setItem(%s, %s)" % (json.dumps(STORAGE_KEY), json.dumps(data)))
-        else:
-            with open(STORAGE_FILE, "w") as f:
-                f.write(data)
-    except Exception as e:
-        print("Puzzles: could not save the progress -", e)
+    browser.storeJson(STORAGE_KEY, STORAGE_FILE, current(), ("Puzzles", "the progress"))

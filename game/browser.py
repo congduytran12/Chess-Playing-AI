@@ -1,6 +1,8 @@
-# Browser-only features (the page's address, the clipboard, whether the tab is hidden) with desktop fallbacks.
+# Browser-only features (the page's address, the clipboard, whether the tab is hidden, what is kept on the device)
+# with desktop fallbacks.
 # Every function here returns a plain value and never raises, so the game loop can call them freely.
 
+import os
 import sys
 import json
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -235,7 +237,6 @@ def language():
 
 def _systemLanguage():
     try:
-        import os
         import locale
         if sys.platform == 'win32':
             import ctypes
@@ -329,6 +330,40 @@ def siteUrl():
     """The game's address: this page in the browser, the public site on desktop."""
     href = _href()
     return siteFromUrl(href) if href else SITE_URL
+
+
+# --- what is kept on this device: browser localStorage, or a file in the home folder on desktop
+
+def loadJson(key, path, what):
+    """The dict kept under key in localStorage, or in the file at path on desktop; {} when there is none or it can't
+    be read. what, (module, thing), names it in the message: ("Settings", "the settings")."""
+    try:
+        if WASM:
+            data = js.eval("localStorage.getItem(%s) || ''" % json.dumps(key)) if js is not None else ""
+        elif os.path.exists(path):
+            with open(path) as f:
+                data = f.read()
+        else:
+            data = ""
+        value = json.loads(str(data)) if data else {}
+    except Exception as e:
+        print("%s: could not read %s -" % what, e)
+        value = {}
+    return value if isinstance(value, dict) else {}
+
+
+def storeJson(key, path, value, what):
+    """Keeps value (as JSON) where loadJson reads it; what names it in the message, as for loadJson."""
+    data = json.dumps(value)
+    try:
+        if WASM:
+            if js is not None:
+                js.eval("localStorage.setItem(%s, %s)" % (json.dumps(key), json.dumps(data)))
+        else:
+            with open(path, "w") as f:
+                f.write(data)
+    except Exception as e:
+        print("%s: could not save %s -" % what, e)
 
 
 # --- the tab and the window

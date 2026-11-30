@@ -50,9 +50,10 @@ class TextField:
         # the caret goes where it was in the typed text, less what cleaning took out before it
         self.value = self.clean(raw)[:self.maxLength]
         self.caret = min(len(self.clean(raw[:caret])), len(self.value))
-        if (self.value, self.caret) != before:
+        changed = (self.value, self.caret) != before
+        if changed:
             self.touch()
-        return (self.value, self.caret) != before
+        return changed
 
     def touch(self):
         try:

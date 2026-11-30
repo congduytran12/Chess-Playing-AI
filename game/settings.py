@@ -2,16 +2,8 @@
 # or a file in the home folder on desktop.
 
 import os
-import sys
-import json
 
-WASM = sys.platform == 'emscripten'
-js = None
-if WASM:
-    try:
-        import js
-    except ImportError:
-        js = None
+import browser
 
 STORAGE_KEY = "chess_ai_settings"
 STORAGE_FILE = os.path.join(os.path.expanduser("~"), ".chess-playing-ai-settings.json")  # desktop only
@@ -43,29 +35,8 @@ def put(name, value):
 
 
 def _load():
-    try:
-        if WASM:
-            data = js.eval("localStorage.getItem(%s) || ''" % json.dumps(STORAGE_KEY)) if js is not None else ""
-        elif os.path.exists(STORAGE_FILE):
-            with open(STORAGE_FILE) as f:
-                data = f.read()
-        else:
-            data = ""
-        values = json.loads(str(data)) if data else {}
-    except Exception as e:
-        print("Settings: could not read the settings -", e)
-        values = {}
-    return values if isinstance(values, dict) else {}
+    return browser.loadJson(STORAGE_KEY, STORAGE_FILE, ('Settings', 'the settings'))
 
 
 def _store(values):
-    data = json.dumps(values)
-    try:
-        if WASM:
-            if js is not None:
-                js.eval("localStorage.setItem(%s, %s)" % (json.dumps(STORAGE_KEY), json.dumps(data)))
-        else:
-            with open(STORAGE_FILE, "w") as f:
-                f.write(data)
-    except Exception as e:
-        print("Settings: could not save the settings -", e)
+    browser.storeJson(STORAGE_KEY, STORAGE_FILE, values, ('Settings', 'the settings'))

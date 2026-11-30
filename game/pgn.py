@@ -115,6 +115,24 @@ def parsePgn(text):
     return headers, moves
 
 
+def _askPath(dialog, **options):
+    """The path the player picks in Tk's file dialog (dialog: filedialog's asksaveasfilename or askopenfilename);
+    "" when they cancel, None when there is no dialog (no Tk, or macOS, where Tk dialogs can crash next to SDL)."""
+    if sys.platform == 'darwin':
+        return None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+        path = getattr(filedialog, dialog)(filetypes=[("PGN files", "*.pgn"), ("All files", "*.*")], **options)
+        root.destroy()
+        return path or ""
+    except Exception:
+        return None
+
+
 # saves the text as a file; returns a short status message for the player
 def savePgn(text, fileName):
     if WASM:
@@ -124,22 +142,9 @@ def savePgn(text, fileName):
         js.eval("window.chessDownloadText(%s, %s)" % (json.dumps(fileName), json.dumps(text)))
         return "Downloaded " + fileName
 
-    path = None
-    if sys.platform != 'darwin':  # Tk dialogs can crash next to SDL on macOS
-        try:
-            import tkinter as tk
-            from tkinter import filedialog
-            root = tk.Tk()
-            root.withdraw()
-            root.attributes('-topmost', True)
-            path = filedialog.asksaveasfilename(
-                defaultextension=".pgn", initialfile=fileName,
-                filetypes=[("PGN files", "*.pgn"), ("All files", "*.*")])
-            root.destroy()
-            if not path:
-                return "Save cancelled"
-        except Exception:
-            path = None
+    path = _askPath('asksaveasfilename', defaultextension=".pgn", initialfile=fileName)
+    if path == "":
+        return "Save cancelled"
     if path is None:
         os.makedirs(SAVE_FOLDER, exist_ok=True)
         path = os.path.join(SAVE_FOLDER, fileName)
@@ -162,21 +167,9 @@ def requestPgnLoad():
         js.eval("window.chessPickTextFile()")
         return None
 
-    path = None
-    if sys.platform != 'darwin':
-        try:
-            import tkinter as tk
-            from tkinter import filedialog
-            root = tk.Tk()
-            root.withdraw()
-            root.attributes('-topmost', True)
-            path = filedialog.askopenfilename(
-                filetypes=[("PGN files", "*.pgn"), ("All files", "*.*")])
-            root.destroy()
-            if not path:
-                return "Load cancelled"
-        except Exception:
-            path = None
+    path = _askPath('askopenfilename')
+    if path == "":
+        return "Load cancelled"
     if path is None:
         # no dialog available: load the newest game in the save folder
         files = []
