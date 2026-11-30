@@ -589,7 +589,7 @@ class GameLoopTest(unittest.TestCase):
         self.assertEqual(reason('undo', online=True, connected=True, moves=3, prompt=True),
                          "Answer the open question first")
         self.assertIsNone(reason('undo', online=True, connected=True, moves=3))
-        self.assertEqual(reason('join'), "Type a room code first")
+        self.assertEqual(reason('join'), "Type the room's 6-digit code first")
         self.assertIsNone(reason('join', roomCode="AB12"))
         screen = (uikit.BOARD_WIDTH + uikit.MOVE_LOG_PANEL_WIDTH, uikit.BOARD_HEIGHT)
         for pos in ((0, 0), (screen[0] - 1, screen[1] - 1), (screen[0] - 1, 0), (0, screen[1] - 1)):
@@ -1807,7 +1807,7 @@ class GameLoopTest(unittest.TestCase):
             await self.click(modeRect.center)
             await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[2].center, 0.5)
             await self.click(sidepanel.panelLayout(2, False)['room'].center)
-            for letter in "ab12":
+            for letter in "ab123456":  # a room code is 6 digits (the letters are left out)
                 await self.key(getattr(p, 'K_' + letter), letter, 0.05)
             del plays[:]
             await self.click(sidepanel.panelLayout(2, False)['join'].center, 0.3)
@@ -2861,7 +2861,7 @@ class GameLoopTest(unittest.TestCase):
             await asyncio.sleep(0.5)
 
         sent, topics, restoreRoom = self.offlineRoom()
-        removed, restoreParam = self.openedWithRoomParam("https://example.app/?room=48-12")
+        removed, restoreParam = self.openedWithRoomParam("https://example.app/?room=48-1290")
         uikit.drawTextField = record
         try:
             self.runGame(script)
@@ -2869,8 +2869,8 @@ class GameLoopTest(unittest.TestCase):
             uikit.drawTextField = realDraw
             restoreParam()
             restoreRoom()
-        self.assertEqual(seen['cancelled'], ("4812", []), "online setup with the room box filled in")
-        self.assertEqual(seen['joined'], ["4812"])
+        self.assertEqual(seen['cancelled'], ("481290", []), "online setup with the room box filled in")
+        self.assertEqual(seen['joined'], ["481290"])
 
     def test_invite_link_cancel_then_host_makes_a_new_room(self):
         # the invited room is the friend's: hosting instead (to play White) must not join it as a second host
@@ -2922,7 +2922,7 @@ class GameLoopTest(unittest.TestCase):
             await self.click(modeRect.center)
             await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[2].center, 0.5)
             await self.click(sidepanel.panelLayout(2, False)['room'].center)
-            for letter in "ab12":
+            for letter in "ab123456":  # a room code is 6 digits (the letters are left out)
                 await self.key(getattr(p, 'K_' + letter), letter, 0.05)
             await self.click(sidepanel.panelLayout(2, False)['join'].center, 0.3)
             # the backlog: the host's game, then their chat
@@ -3133,7 +3133,7 @@ class GameLoopTest(unittest.TestCase):
             await self.click(modeRect.center)
             await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[2].center, 0.5)
             await self.click(sidepanel.panelLayout(2, False)['room'].center)
-            for letter in "ab12":
+            for letter in "ab123456":  # a room code is 6 digits (the letters are left out)
                 await self.key(getattr(p, 'K_' + letter), letter, 0.05)
             await self.click(sidepanel.panelLayout(2, False)['join'].center, 0.3)
             net.incoming_messages.append(hostState(0, ""))
@@ -3183,7 +3183,7 @@ class GameLoopTest(unittest.TestCase):
             await self.click(modeRect.center)
             await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[2].center, 0.5)
             await self.click(sidepanel.panelLayout(2, False)['room'].center)
-            for letter in "ab12":
+            for letter in "ab123456":  # a room code is 6 digits (the letters are left out)
                 await self.key(getattr(p, 'K_' + letter), letter, 0.05)
             await self.click(sidepanel.panelLayout(2, False)['join'].center, 0.3)
             # the room's history: an early state first, a frame later the game as it stands, with our own move (e7e5)
@@ -3501,7 +3501,7 @@ class GameLoopTest(unittest.TestCase):
             await self.click(modeRect.center)
             await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[2].center, 0.5)
             await self.click(sidepanel.panelLayout(2, False)['room'].center)
-            for letter in "ab12":
+            for letter in "ab123456":  # a room code is 6 digits (the letters are left out)
                 await self.key(getattr(p, 'K_' + letter), letter, 0.05)
             await self.click(sidepanel.panelLayout(2, False)['join'].center, 0.3)
             net.incoming_messages.append(hostState(0, 0, ""))
@@ -4430,7 +4430,9 @@ class GameLoopTest(unittest.TestCase):
             for theme in ('light', 'dark'):
                 uikit.setUiTheme(theme)
                 for ground in ('panel', 'strip', 'infoBox'):
-                    self.assertGreaterEqual(contrast(uikit.UI['textDim'], uikit.UI[ground]), 4.5, (theme, ground))
+                    # dim text, the analysis marks, "Connecting..." and links all read as text
+                    for key in ('textDim', 'blunder', 'mistake', 'inaccuracy', 'warning', 'link'):
+                        self.assertGreaterEqual(contrast(uikit.UI[key], uikit.UI[ground]), 4.5, (theme, key, ground))
                 self.assertGreaterEqual(contrast(uikit.UI['fieldBorder'], uikit.UI['panel']), 2.5, "the room box shows")
         finally:
             uikit.setUiTheme('light')
@@ -5436,6 +5438,295 @@ class GameLoopTest(unittest.TestCase):
         self.assertIn("coach", sidepanel.tooltipText('explain').lower())
         self.assertIn("mistake", sidepanel.tooltipText('explain', puzzle=True))
         self.assertEqual(coaching.coachErrorText(RuntimeError("x" * 100)), "Coach unavailable: " + "x" * 67 + "...")
+
+
+    # --- fixes from the frontend review (2026-11-30)
+
+    def test_a_saved_game_opened_in_puzzles_leaves_them(self):
+        main = self.main
+        seen = {}
+        rows = [{'id': 7, 'played_at': '2026-10-01', 'mode': 'local', 'result': '*', 'color': None,
+                 'opponent': 'Friend'}]
+
+        async def listGames():
+            return rows
+
+        async def loadStats():
+            pass
+
+        async def loadGame(gameId):
+            return '[Result "*"]\n\n1. e4 *\n'
+
+        async def script():
+            await asyncio.sleep(1.0)
+            modeRect = sidepanel.panelLayout(0, False)['mode']
+            await self.click(modeRect.center)
+            await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[3].center, 1.0)
+            seen['puzzle'] = view['puzzle']
+            await self.click(sidepanel.panelLayout(3, False)['account'].center, 0.3)
+            await self.tap(accountwindow.accountLayout('profile', 0)['games'].center, 0.4)
+            rect, _ = accountwindow.accountListLayout('games', 1, 0)['cells'][0]
+            await self.tap(rect.center, 0.8)
+            seen['opened'] = (view['moves'], view['puzzle'], view['status'])
+            p.event.post(p.event.Event(p.QUIT))
+            await asyncio.sleep(0.5)
+
+        account, restoreAccount = self.fakeAccount(listGames=listGames, loadStats=loadStats, loadGame=loadGame)
+        account.profile = {'id': 'U1', 'username': 'Duy_T', 'rating': 1200, 'rated_games': 0}
+        account.stats = {}
+        main.GAME_VIEW = view = {}
+        try:
+            self.runGame(script)
+        finally:
+            main.GAME_VIEW = None
+            restoreAccount()
+        self.assertTrue(seen['puzzle'], "the puzzle was showing")
+        moves, puzzle, status = seen['opened']
+        self.assertEqual(moves, ['e2e4'], "the saved game, not the puzzle with the game's moves on it")
+        self.assertFalse(puzzle, "out of the puzzle mode")
+        self.assertNotIn("Stopped", status)
+
+    def test_a_flag_that_falls_while_the_promotion_is_chosen_ends_the_game(self):
+        main = self.main
+        seen = {}
+        # e4 d5 exd5 c6 dxc6 Nf6 cxb7 h6, then bxa8 promotes
+        moves = [((6, 4), (4, 4)), ((1, 3), (3, 3)), ((4, 4), (3, 3)), ((1, 2), (2, 2)), ((3, 3), (2, 2)),
+                 ((0, 6), (2, 5)), ((2, 2), (1, 1)), ((1, 7), (2, 7))]
+        realPopup, realClocks = main.pawnPromotionPopup, list(config.CLOCK_OPTIONS)
+
+        async def slowPicker(*args):  # the player takes longer than the time they have left
+            await asyncio.sleep(2.5)
+            return 'Q'
+
+        async def script():
+            await asyncio.sleep(1.0)
+            await self.chooseTwoPlayers()
+            clockRect = sidepanel.panelLayout(1, False)['clock']
+            await self.click(clockRect.center)
+            await self.click(sidepanel.dropdownOptionRects(clockRect, len(config.CLOCK_OPTIONS))[1].center, 0.3)
+            for start, end in moves:
+                await self.move(start, end, 0.15)
+            seen['before'] = (len(view['moves']), view['result'])
+            await self.move((1, 1), (0, 0), 3.2)  # the picker holds the game for 2.5 s
+            seen['after'] = (view['moves'], view['result'], view['over'])
+            p.event.post(p.event.Event(p.QUIT))
+            await asyncio.sleep(0.5)
+
+        main.pawnPromotionPopup = slowPicker
+        config.CLOCK_OPTIONS[1] = ("1+0", (2, 0))  # 2 s each, no increment
+        main.GAME_VIEW = view = {}
+        try:
+            self.runGame(script)
+        finally:
+            main.GAME_VIEW = None
+            main.pawnPromotionPopup = realPopup
+            config.CLOCK_OPTIONS[:] = realClocks
+        self.assertEqual(seen['before'], (8, None), "the game reached the promotion with time on both clocks")
+        played, result, over = seen['after']
+        self.assertEqual(len(played), 8, "the promotion came too late to be played")
+        self.assertEqual(result and result[0], "Black wins on time")
+        self.assertTrue(over)
+
+    def test_the_hint_status_goes_with_a_dropped_hint(self):
+        import stockfish
+        main = self.main
+        seen = {}
+        realHint = stockfish.searchHintPosition
+
+        async def slowHint(board, moves, seconds, history=()):
+            await asyncio.sleep(30)
+            return 0.0, moves[0], 0
+
+        async def script():
+            await asyncio.sleep(1.0)
+            await self.click(sidepanel.panelLayout(0, False)['hint'].center, 0.4)
+            seen['searching'] = view['status']
+            await self.move((6, 4), (4, 4), 0.4)  # the player moves before the hint is found
+            seen['moved'] = view['status']
+            p.event.post(p.event.Event(p.QUIT))
+            await asyncio.sleep(0.5)
+
+        stockfish.searchHintPosition = slowHint
+        main.GAME_VIEW = view = {}
+        try:
+            self.runGame(script, thinkMs=3000)
+        finally:
+            main.GAME_VIEW = None
+            stockfish.searchHintPosition = realHint
+        self.assertEqual(seen['searching'], main.HINT_STATUS)
+        self.assertNotEqual(seen['moved'], main.HINT_STATUS, "the hint was dropped, so is its status")
+
+    def test_paragraphs_of_a_card_stay_apart(self):
+        font = uikit.get_font(18, False)
+        self.assertEqual(uikit.wrapText("Idea one.\n\nTo play for a win, try Nf3.", font, 2000),
+                         ["Idea one.", "", "To play for a win, try Nf3."])
+        self.assertEqual(uikit.wrapText("one\ntwo", font, 2000), ["one two"], "a single newline is a space")
+        lines = uikit.wrapText("word " * 40 + "\n\n" + "next " * 5, font, 200)
+        self.assertEqual(lines.count(""), 1)
+        self.assertTrue(lines[lines.index("") + 1].startswith("next"))
+
+    def test_the_coach_card_stays_readable_in_portrait(self):
+        text = "The knight heads for the outpost on d5, where no pawn can chase it away. " * 8
+        try:
+            layout = uikit.setLayout('portrait', 1400)
+            inset = uikit.scaled(10)
+            area = p.Rect(inset, layout.board.bottom + uikit.scaled(4), layout.panel.width - 2 * inset,
+                          uikit.scaled(150))
+            rect = sidepanel.coachCardRect(text, area, layout.board.y + uikit.scaled(10))
+            font, lines, fits = sidepanel.coachTextFit(text, rect, sidepanel.coachSmallestText())
+            self.assertTrue(fits, "the whole text shows")
+            self.assertGreaterEqual(font.get_linesize(), sidepanel.COACH_MIN_TEXT, "at a size a phone can read")
+            self.assertLess(rect.y, area.y, "it grew up over the board to fit")
+            self.assertGreaterEqual(rect.y, layout.board.y + uikit.scaled(10))
+            self.assertEqual(rect.bottom, area.bottom)
+            short = sidepanel.coachCardRect("Nf3 develops a piece.", area, layout.board.y)
+            self.assertEqual(short, area, "a short text keeps to the space under the board")
+        finally:
+            uikit.setLayout('landscape')
+        area = p.Rect(800, 70, 400, 300)
+        self.assertEqual(sidepanel.coachCardRect(text, area), area, "landscape: the move list's area, as before")
+
+    def test_long_names_and_notes_stop_before_the_clock(self):
+        boardview.loadImages()
+        screen = p.Surface(uikit.LAYOUT.size)
+        y = uikit.panelAreas(600, False)['topStrip'].y
+        cases = [("christopher_johnson1 (1523)", "may have left"), ("Computer (Very Hard)", "thinking..."),
+                 ("x" * 60, None), ("Duy", "thinking...")]
+        for name, note in cases:
+            with self.subTest(name=name):
+                nameEnd, clockX = sidepanel.drawPlayerStrip(screen, y, 'b', name, [], 0, 60000, True, note)
+                self.assertLessEqual(nameEnd, clockX - uikit.scaled(8))
+        nameEnd, _ = sidepanel.drawPlayerStrip(screen, y, 'b', "Duy", [], 0, 60000, True, "thinking...")
+        full = sidepanel.get_text_surface("Duy", uikit.scaled(18), uikit.UI['text'], True).get_width()
+        note = sidepanel.get_text_surface("thinking...", uikit.scaled(17), uikit.UI['textDim'], False).get_width()
+        self.assertEqual(nameEnd, uikit.LAYOUT.panel.x + uikit.scaled(32) + full + uikit.scaled(8) + note,
+                         "what fits is drawn whole")
+        nameEnd, right = sidepanel.drawPlayerStrip(screen, y, 'w', "y" * 80, [], 0, None, False)
+        self.assertLessEqual(nameEnd, right - uikit.scaled(8), "without a clock: before the strip's end")
+        self.assertTrue(sidepanel.ellipsized("y" * 80, 100, 18, (0, 0, 0)).get_width() <= 100)
+
+    def test_an_undo_drops_the_offer_made_before_it(self):
+        main = self.main
+        seen = {}
+
+        async def script():
+            await asyncio.sleep(1.0)
+            await self.chooseTwoPlayers()
+            await self.move((6, 4), (4, 4), 0.2)
+            await self.move((1, 4), (3, 4), 0.2)
+            layout = sidepanel.panelLayout(1, False)
+            await self.click(layout['draw'].center, 0.3)  # White offers a draw
+            seen['offered'] = view['prompt']
+            await self.click(layout['undo'].center, 0.4)
+            seen['undone'] = (view['prompt'], view['moves'])
+            p.event.post(p.event.Event(p.QUIT))
+            await asyncio.sleep(0.5)
+
+        main.GAME_VIEW = view = {}
+        try:
+            self.runGame(script)
+        finally:
+            main.GAME_VIEW = None
+        self.assertEqual(seen['offered'], 'localDraw')
+        prompt, moves = seen['undone']
+        self.assertIsNone(prompt, "the offer was about a position that's gone")
+        self.assertEqual(moves, ['e2e4'])
+
+    def test_enter_and_escape_answer_the_open_question_and_ctrl_keys_are_the_browsers(self):
+        main = self.main
+        seen = {}
+        flips = []
+        real = boardview.drawGameState
+
+        def record(screen, gs, validMoves, squareSelected, flip=False, *args, **kwargs):
+            flips.append(flip)
+            return real(screen, gs, validMoves, squareSelected, flip, *args, **kwargs)
+
+        async def script():
+            await asyncio.sleep(1.0)
+            await self.chooseTwoPlayers()
+            await self.move((6, 4), (4, 4), 0.2)
+            layout = sidepanel.panelLayout(1, False)
+            await self.click(layout['draw'].center, 0.3)
+            await self.key(p.K_ESCAPE)
+            seen['escape'] = (view['prompt'], view['status'], view['result'])
+            await self.click(layout['draw'].center, 0.3)
+            await self.key(p.K_RETURN)
+            seen['enter'] = (view['prompt'], view['result'] and view['result'][0])
+            p.event.post(p.event.Event(p.KEYDOWN, key=p.K_f, unicode='f', mod=p.KMOD_LCTRL, scancode=0))
+            await asyncio.sleep(0.3)
+            seen['ctrl f'] = flips[-1]
+            await self.key(p.K_f, 'f')
+            seen['f'] = flips[-1]
+            p.event.post(p.event.Event(p.QUIT))
+            await asyncio.sleep(0.5)
+
+        boardview.drawGameState = record
+        main.GAME_VIEW = view = {}
+        try:
+            self.runGame(script)
+        finally:
+            main.GAME_VIEW = None
+            boardview.drawGameState = real
+        self.assertEqual(seen['escape'], (None, "Draw declined", None), "Esc is No")
+        self.assertEqual(seen['enter'], (None, "Draw by agreement"), "Enter is Yes")
+        self.assertFalse(seen['ctrl f'], "Ctrl+F is the browser's find, not Flip board")
+        self.assertTrue(seen['f'], "F alone still flips")
+
+    def test_a_partial_room_code_cant_join(self):
+        main = self.main
+        seen = {}
+
+        async def script():
+            await asyncio.sleep(1.0)
+            modeRect = sidepanel.panelLayout(0, False)['mode']
+            await self.click(modeRect.center)
+            await self.click(sidepanel.dropdownOptionRects(modeRect, len(config.MODE_OPTIONS))[2].center, 0.5)
+            layout = sidepanel.panelLayout(2, False)
+            await self.click(layout['room'].center, 0.2)
+            await self.typeText("12345")
+            await self.click(layout['join'].center, 0.4)
+            seen['join'] = (view['online'], view['room'], view['status'])
+            p.event.post(p.event.Event(p.QUIT))
+            await asyncio.sleep(0.5)
+
+        main.GAME_VIEW = view = {}
+        try:
+            self.runGame(script)
+        finally:
+            main.GAME_VIEW = None
+        self.assertEqual(seen['join'], (False, "12345", "Type the room's 6-digit code first"))
+
+    def test_touch_screens_menu_tooltips_and_highlights(self):
+        import browser
+        import i18n
+        labels = sidepanel.menuLabels(touch=True)
+        self.assertEqual((labels['flip'], labels['help']), ("Flip board", "How to play"), "no keys on a phone")
+        self.assertEqual(sidepanel.menuLabels()['flip'], "Flip board (F)")
+        saved = i18n.language()
+        try:
+            i18n.setLanguage('vi')
+            for name, label in labels.items():
+                if name == 'language':
+                    continue  # "Language / Ngôn ngữ" is the same in both
+                self.assertNotEqual(i18n.tr(label), label, "translated: " + label)
+        finally:
+            i18n.setLanguage(saved)
+        self.assertEqual(sidepanel.tooltipText('skip', puzzle=True, solved=True), sidepanel.NEXT_PUZZLE_TOOLTIP)
+        self.assertIn("miss", sidepanel.tooltipText('skip', puzzle=True))
+        # a tapped button doesn't stay lit: it lights up only while held
+        screen = p.Surface((300, 100))
+        rect = p.Rect(10, 10, 200, 60)
+        inside = (rect.x + 6, rect.centery)
+        realTouch, realHeld = browser._touch, uikit.MOUSE_HELD[0]
+        try:
+            for touch, held, key in ((False, False, 'buttonHover'), (True, False, 'button'),
+                                     (True, True, 'buttonPressed')):
+                browser._touch, uikit.MOUSE_HELD[0] = touch, held
+                uikit.drawButton(screen, rect, "Hint", True, inside)
+                self.assertEqual(tuple(screen.get_at(inside))[:3], tuple(uikit.UI[key])[:3], (touch, held))
+        finally:
+            browser._touch, uikit.MOUSE_HELD[0] = realTouch, realHeld
 
 
 AFTER_F3 = 'rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR b KQkq - 0 1'

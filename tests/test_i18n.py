@@ -92,6 +92,8 @@ class LanguageTest(unittest.TestCase):
         texts = set(config.MODE_OPTIONS) | set(config.LEVEL_OPTIONS) | set(config.SIDE_OPTIONS) | set(config.QUICK_CHAT)
         texts |= set(sidepanel.TOOLTIPS.values()) | set(settingswindow.SETTING_LABELS.values()) | set(settingswindow.SETTING_TIPS.values())
         texts |= set(sidepanel.RESULT_BUTTONS.values()) | {label for _, label in sidepanel.MENU_ITEMS}
+        texts |= set(sidepanel.menuLabels(touch=True).values()) | {sidepanel.NEXT_PUZZLE_TOOLTIP,
+                                                                   sidepanel.disabledReason('join')}
         texts |= set(accountwindow.ACCOUNT_TITLES.values()) | set(accountwindow.ACCOUNT_INTROS.values()) | set(accountwindow.ACCOUNT_SUBMITS.values())
         texts |= set(accountwindow.ACCOUNT_SWITCHES.values()) | set(accountwindow.ACCOUNT_BUTTONS.values())
         texts |= {label for choices in settingswindow.SETTING_CHOICES.values() for _, label in choices

@@ -117,6 +117,7 @@ def turnArrived(modeIndex, humanTurn, movesBefore, movesNow, gameOver):
 
 
 LAYOUT_CHECK_MS = 500  # browser: how often the game checks whether the window turned (portrait <-> landscape)
+HINT_STATUS = "Looking for a good move..."  # the status while a hint searches (dropHintStatus)
 
 
 async def main():
@@ -316,6 +317,11 @@ async def main():
         nonlocal statusText, statusUntil
         statusText = text
         statusUntil = p.time.get_ticks() + duration
+
+    # the hint's "looking" status goes with its search (not a newer message)
+    def dropHintStatus():
+        if statusText == HINT_STATUS:
+            showStatus("", 0)
 
     # the marks and arrows belong to the position they were drawn on
     def clearAnnotations():
@@ -824,6 +830,46 @@ async def main():
             leaveRoom()
         resetGame(startSound=True)
 
+    # the open question answered (its Yes or No button, Enter or Esc); True when the caller should yield (joined a room)
+    def answerPrompt(accepted):
+        nonlocal pendingPrompt, gameResult, firstVisitHelp, roomCode
+        prompt, kind = pendingPrompt, pendingPrompt['kind']
+        pendingPrompt = None
+        if kind == 'undo':
+            if accepted:
+                # the opponent's last move comes back, and our reply after it
+                takeBackMoveOf('b' if ourColor() == 'w' else 'w')
+                publishChange('undo')
+            else:
+                sendOnline({'type': 'undo_declined'})
+        elif kind == 'draw':
+            if accepted:
+                gameResult = ('Draw by agreement', '1/2-1/2')
+                publishChange('draw')
+            else:
+                sendOnline({'type': 'draw_declined'})
+        elif kind == 'localDraw':
+            if accepted:
+                gameResult = ('Draw by agreement', '1/2-1/2')
+            else:
+                showStatus("Draw declined")
+        elif kind == 'resign' and accepted and not gameOver:
+            gameResult = resignationResult(myColor())
+            if multiplayerMode and networkConnected:
+                publishChange('resign')
+        elif kind == 'restart' and accepted:
+            if prompt.get('action'):
+                prompt['action']()
+            else:
+                restartGame()
+        elif kind == 'joinInvite' and accepted:  # opened from an invite link
+            # How to play would cover the game just joined: it waits for a later visit (not seen)
+            firstVisitHelp = False
+            roomCode = prompt['room']
+            connectOnline('client')
+            return True
+        return False
+
     # asks first when that would throw away a game in progress or leave an online room
     def askToRestart():
         nonlocal pendingPrompt
@@ -857,6 +903,17 @@ async def main():
         if clockRunning():
             clocks['w' if gs.whiteToMove else 'b'] -= now - lastClockTick
         lastClockTick = now
+
+    # side ran out of time: the game ends (and online, both sides hear of it)
+    def flagFall(side):
+        nonlocal gameResult, pendingPrompt
+        clocks[side] = 0
+        gameResult = timeoutResult(gs, side)
+        pendingPrompt = None
+        if multiplayerMode and networkConnected:
+            # both sides usually see the flag fall and send the same result; if the flagged
+            # player had moved in time, their newer move state replaces this one
+            publishChange('timeout')
 
     # every move of the game (player, AI, opponent or loaded) goes through here
     # a piece the player is dragging stays in hand (picked up for a premove, it can be dropped as a move once the
@@ -892,10 +949,12 @@ async def main():
     def takeBack(plies):
         nonlocal moveMade, animate, gameOver, moveUndone, squareSelected, playerClicks
         nonlocal gameResult, hintMove, hintState, clocks, lastClockTick, gameSaved, resultCardHidden, drag, kingFlash
-        nonlocal premove
+        nonlocal premove, pendingPrompt
         clearReview()
         clearAnnotations()
         dropHintExtras()
+        if pendingPrompt and pendingPrompt['kind'] in ('draw', 'localDraw', 'resign'):
+            pendingPrompt = None  # an offer or a resignation about a position that's gone
         drag = None
         kingFlash = None
         premove = None  # it was chosen for a position that's gone
@@ -1224,7 +1283,7 @@ async def main():
             'undo': not online or (networkConnected and len(gs.moveLog) > 0 and pendingPrompt is None),
             'save': len(gs.moveLog) > 0,
             'load': not online,
-            'join': bool(roomCode),
+            'join': len(roomCode) == ROOM_CODE_HOST_LENGTH,
             'chat': chatReady(p.time.get_ticks(), lastChatSent) and not alone,
             'analyze': analysis is None and len(gs.moveLog) > 0,
             'practice': bool(gameMistakes()),
@@ -1254,7 +1313,7 @@ async def main():
                               prompt=pendingPrompt is not None,
                               analysis=None if analysis is None else 'done' if analysis['done'] else 'running',
                               moves=len(gs.moveLog), atStart=shownPly() == 0, atEnd=shownPly() == len(gs.moveLog),
-                              roomCode=roomCode, chatWait=not chatReady(p.time.get_ticks(), lastChatSent),
+                              roomCode=roomCode if len(roomCode) == ROOM_CODE_HOST_LENGTH else '', chatWait=not chatReady(p.time.get_ticks(), lastChatSent),
                               alone=opponentAbsent())
 
     # what the pointer is over, topmost first: (id, tooltip text or None, clickable)
@@ -1324,7 +1383,8 @@ async def main():
                     return name, tooltipText(name), 'ibeam'
                 if states.get(name, True):
                     return name, tooltipText(name, multiplayerMode and networkConnected, account.signedIn,
-                                             currentModeIndex in PUZZLE_MODES), True
+                                             currentModeIndex in PUZZLE_MODES,
+                                             puzzle is not None and puzzle['done']), True
                 return name, reasonDisabled(name), False
         if not onBoard(pos):  # the moves in the log show their position, during the game too
             if scrollbarPart(moveList, pos):
@@ -1444,6 +1504,15 @@ async def main():
                         squareSelected = ()
                         playerClicks = []
                         return 'cancelled'
+                    # the clocks stood still while the piece was chosen: the time it took is charged now, and a
+                    # flag that fell meanwhile ends the game before the move (and its increment) could save it
+                    chargeClock()
+                    side = 'w' if gs.whiteToMove else 'b'
+                    if clockRunning() and clocks[side] <= 0:
+                        flagFall(side)
+                        squareSelected = ()
+                        playerClicks = []
+                        return 'timeout'
                     candidate.promotionChoice = choice
                 playMove(candidate)
                 if multiplayerMode and networkConnected:
@@ -1483,7 +1552,7 @@ async def main():
                 if not humanTurn:
                     if premoveTurn() and setPremove(start, end):
                         return
-                elif await tryMove(start, end, slide=False) in ('played', 'cancelled'):
+                elif await tryMove(start, end, slide=False) in ('played', 'cancelled', 'timeout'):
                     return
         squareSelected = start
         playerClicks = [start]
@@ -1712,19 +1781,24 @@ async def main():
                 startRequest(account.setPassword(resetLink['token'], password, resetLink['refresh']),
                              onDone=lambda _: passwordSaved())
 
+    # the account window shows the outcome, unless the player closed it while the request ran (it stays closed)
     def signedIn():
         accountFields['password'].setValue("")
-        openAccountView('profile')
+        if accountView is not None:
+            openAccountView('profile')
         showStatus("Signed in as " + account.username)
 
     def registered(isSignedIn):
         accountFields['password'].setValue("")
         if isSignedIn:
-            openAccountView('profile')
+            if accountView is not None:
+                openAccountView('profile')
             showStatus("Welcome, " + account.username)
-        else:
+        elif accountView is not None:
             openAccountView('signin')
             setAccountMessage("Check your email to confirm the account, then sign in", 'success')
+        else:
+            showStatus("Check your email to confirm the account, then sign in", 8000)
 
     # the new password from a reset link is saved: the link's sign-in is kept
     def passwordSaved():
@@ -1744,8 +1818,10 @@ async def main():
             return
 
         def opened(text):
-            nonlocal accountView
+            nonlocal accountView, currentModeIndex
             accountView = None
+            if currentModeIndex in PUZZLE_MODES:  # a game, not a puzzle: against the computer or two players here
+                currentModeIndex = 0 if row.get('mode') == 'ai' else 1
             loadPgnText(text)
         startRequest(account.loadGame(row['id']), onDone=opened)
 
@@ -2309,40 +2385,7 @@ async def main():
                     promptBox, acceptRect, declineRect = promptRects()
                     if acceptRect.collidepoint(location) or declineRect.collidepoint(location):
                         accepted = acceptRect.collidepoint(location)
-                        prompt, kind = pendingPrompt, pendingPrompt['kind']
-                        pendingPrompt = None
-                        if kind == 'undo':
-                            if accepted:
-                                # the opponent's last move comes back, and our reply after it
-                                takeBackMoveOf('b' if ourColor() == 'w' else 'w')
-                                publishChange('undo')
-                            else:
-                                sendOnline({'type': 'undo_declined'})
-                        elif kind == 'draw':
-                            if accepted:
-                                gameResult = ('Draw by agreement', '1/2-1/2')
-                                publishChange('draw')
-                            else:
-                                sendOnline({'type': 'draw_declined'})
-                        elif kind == 'localDraw':
-                            if accepted:
-                                gameResult = ('Draw by agreement', '1/2-1/2')
-                            else:
-                                showStatus("Draw declined")
-                        elif kind == 'resign' and accepted and not gameOver:
-                            gameResult = resignationResult(myColor())
-                            if multiplayerMode and networkConnected:
-                                publishChange('resign')
-                        elif kind == 'restart' and accepted:
-                            if prompt.get('action'):
-                                prompt['action']()
-                            else:
-                                restartGame()
-                        elif kind == 'joinInvite' and accepted:  # opened from an invite link
-                            # How to play would cover the game just joined: it waits for a later visit (not seen)
-                            firstVisitHelp = False
-                            roomCode = prompt['room']
-                            connectOnline('client')
+                        if answerPrompt(accepted):
                             await asyncio.sleep(0)  # yield so poll task can start
                         continue
                     if promptBox.collidepoint(location):  # the rest of its box hides the moves under it
@@ -2380,7 +2423,7 @@ async def main():
                     puzzleHint()
                 elif clicked == 'hint':
                     hintState = 'requested'
-                    showStatus("Looking for a good move...", 10000)
+                    showStatus(HINT_STATUS, 10000)
                 elif clicked == 'resign':
                     # one click would lose the game, so it asks first
                     pendingPrompt = {'kind': 'resign', 'text': "Resign this game?", 'yes': "Resign", 'no': "Cancel",
@@ -2561,6 +2604,13 @@ async def main():
                         roomCode = roomField.value
                     continue
 
+                if pendingPrompt and e.key in (p.K_RETURN, p.K_KP_ENTER, p.K_ESCAPE):  # Yes / No to the open question
+                    if answerPrompt(e.key != p.K_ESCAPE):
+                        await asyncio.sleep(0)  # yield so poll task can start
+                    continue
+                if e.mod & (p.KMOD_CTRL | p.KMOD_ALT | p.KMOD_META):
+                    continue  # the browser's or the system's shortcut (Ctrl+F finds, Ctrl+H is history), not the game's
+
                 # the arrow keys step through the moves: during the game to look back (End returns), and after it
                 if e.key in (p.K_LEFT, p.K_RIGHT, p.K_HOME, p.K_END, p.K_UP, p.K_DOWN):
                     if e.key in (p.K_LEFT, p.K_UP):
@@ -2611,13 +2661,7 @@ async def main():
             # flag falls on our screen once it has been out of time for a moment; ours falls at once
             grace = ONLINE_FLAG_GRACE_MS if multiplayerMode and networkConnected and side != ourColor() else 0
             if clocks[side] <= -grace:
-                clocks[side] = 0
-                gameResult = timeoutResult(gs, side)
-                pendingPrompt = None
-                if multiplayerMode and networkConnected:
-                    # both sides usually see the flag fall and send the same result; if the flagged
-                    # player had moved in time, their newer move state replaces this one
-                    publishChange('timeout')
+                flagFall(side)
             # a warning tick when a clock of a player on this device goes under 10 s
             if currentModeIndex == 2:
                 humanColors = myColor()
@@ -2692,9 +2736,11 @@ async def main():
                     board, moves, stockfish.hintSeconds(board, moves), history=list(positionHistory)))
             else:
                 hintState = None
+                dropHintStatus()
         if hintTask is not None and (hintState != 'running' or len(gs.moveLog) != hintPly or gameOver):
             hintTask.cancel()  # the game moved on (a move, undo, a new game): the hint is for another position
             hintTask = None
+            dropHintStatus()
             if hintState == 'running':
                 hintState = None
         elif hintTask is not None and hintTask.done():
@@ -2946,8 +2992,13 @@ async def main():
         card = coachCard()
         if card is not None:
             listTop, listBottom = areas['list']
+            portrait = uikit.LAYOUT.kind == 'portrait'
+            if portrait:  # the list alone is too small on a phone: from the bottom strip down, up over the board
+                listTop = uikit.LAYOUT.board.bottom
             coachRect = p.Rect(uikit.LAYOUT.panel.x + scaled(10), listTop + scaled(4), uikit.LAYOUT.panel.width - scaled(20),
                                max(listBottom - listTop - scaled(8), scaled(40)))
+            coachRect = sidepanel.coachCardRect(card[0], coachRect,
+                                                uikit.LAYOUT.board.y + scaled(10) if portrait else None)
             drawCoachCard(screen, coachRect, card[0], card[1])
             coachClose = card[2]
         taken = capturedPieces(shownGs)

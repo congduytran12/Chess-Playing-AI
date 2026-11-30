@@ -14,11 +14,11 @@ EXACT = {
     "Host (White)": "Tạo phòng (Trắng)", "Join (Black)": "Vào phòng (Đen)", "Room code": "Mã phòng",
     "Resign": "Xin thua", "Offer Draw": "Đề nghị hòa", "Undo": "Đi lại", "Restart": "Chơi lại",
     "Copy link": "Chép liên kết", "Chat": "Trò chuyện", "Analyze game": "Phân tích ván", "Hint": "Gợi ý",
-    "Skip": "Bỏ qua", "Next puzzle": "Câu tiếp theo", "Sign in": "Đăng nhập", "Account": "Tài khoản",
+    "Skip": "Bỏ qua", "Next puzzle": "Câu tiếp theo", "Go on to the next puzzle": "Sang câu đố tiếp theo", "Sign in": "Đăng nhập", "Account": "Tài khoản",
     "not here yet": "chưa vào", "may have left": "có thể đã rời đi",
     "You": "Bạn", "Opponent": "Đối thủ", "Player": "Người chơi", "Host": "Chủ phòng", "Guest": "Khách",
     # menu and windows
-    "Save game (PGN)": "Lưu ván (PGN)", "Load game (PGN)": "Mở ván (PGN)", "Flip board (F)": "Xoay bàn cờ (F)",
+    "Save game (PGN)": "Lưu ván (PGN)", "Load game (PGN)": "Mở ván (PGN)", "Flip board (F)": "Xoay bàn cờ (F)", "Flip board": "Xoay bàn cờ",
     "Settings": "Cài đặt", "How to play (H)": "Hướng dẫn chơi (H)", "How to play": "Hướng dẫn chơi",
     "Accept": "Đồng ý", "Decline": "Từ chối", "Cancel": "Hủy", "Join": "Vào", "Leave": "Rời", "Stay": "Ở lại",
     # opening names (chessAi.BOOK_DEFINITIONS)
@@ -186,7 +186,7 @@ EXACT = {
     "No hints left today": "Hôm nay hết lượt gợi ý", "Looking for a good move...": "Đang tìm nước đi tốt...",
     "Wait for your turn": "Hãy chờ đến lượt bạn", "Answer the open question first": "Hãy trả lời câu hỏi đang mở trước",
     "No game yet": "Chưa có ván nào", "Make a move first": "Hãy đi một nước trước", "Leave online play first": "Hãy thoát chế độ trực tuyến trước",
-    "Type a room code first": "Hãy gõ mã phòng trước", "Wait a moment": "Chờ một chút",
+    "Type the room's 6-digit code first": "Hãy gõ đủ 6 chữ số của mã phòng trước", "Wait a moment": "Chờ một chút",
     "The game is already analyzed": "Ván đã được phân tích", "The analysis is running": "Đang phân tích",
     "This is the start of the game": "Đây là đầu ván", "This is the final position": "Đây là thế cờ cuối",
     # puzzles and lists

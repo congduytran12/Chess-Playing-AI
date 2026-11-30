@@ -306,7 +306,8 @@ NEUTRAL_COLOR = (118, 118, 118)  # Cancel / Decline
 # Drawing code reads the live dict UI, which setUiTheme() refills. Besides the shared keys:
 # textBody (help paragraphs), hoverOutline (a hovered swatch), clockActive / clockIdle / clockText /
 # clockTextIdle / clockLow (the clock boxes), blunder / mistake / inaccuracy (analysis marks),
-# segment / segmentText (an unselected choice of a Settings switch), accentText (text on the accent color) and
+# segment / segmentText (an unselected choice of a Settings switch), accentText (text on the accent color), link
+# (text that acts as a link: Forgot password?, Show/Hide, Premium; 4.5:1 on the panel and strips) and
 # bannerBg / bannerText (the see-through Looking back bar over the board), scrollTrack / scrollThumb (the move list's
 # scrollbar) and graphWhite / graphBlack / graphEdge / graphMiddle (the evaluation graph: White's and Black's areas,
 # the line between them and the middle line), recordWon / recordDrawn / recordLost (the profile's bars of results),
@@ -323,12 +324,12 @@ PALETTES = {
         'fieldBorderFocus': MOVE_HIGHLIGHT_COLOR, 'fieldText': (0, 0, 0),
         'accent': MOVE_HIGHLIGHT_COLOR, 'selectedOption': SELECTED_OPTION_COLOR, 'confirm': CONFIRM_COLOR,
         'neutral': NEUTRAL_COLOR, 'statusBg': (40, 40, 40, 225), 'statusText': (255, 255, 255),
-        'error': (178, 34, 34), 'success': (0, 100, 0), 'warning': (230, 120, 0),
+        'error': (178, 34, 34), 'success': (0, 100, 0), 'warning': (149, 78, 0), 'link': (72, 99, 138),
         'infoBox': STRIP_COLOR, 'infoBoxBorder': DARK_SQUARE_COLOR, 'logHighlight': LAST_MOVE_COLOR,
         'tooltipBg': (40, 40, 40), 'tooltipText': (255, 255, 255), 'hoverOutline': (128, 128, 128),
         'clockActive': (255, 255, 255), 'clockIdle': (200, 200, 200), 'clockText': (0, 0, 0),
         'clockTextIdle': (0, 0, 0), 'clockLow': (220, 0, 0),
-        'blunder': (200, 30, 30), 'mistake': (225, 110, 0), 'inaccuracy': (185, 150, 0),
+        'blunder': (192, 29, 29), 'mistake': (155, 76, 0), 'inaccuracy': (118, 96, 0),
         'segment': (222, 222, 214), 'segmentText': (45, 45, 45), 'accentText': (255, 255, 255),
         'bannerBg': (30, 40, 58, 230), 'bannerText': (255, 255, 255),
         'cardBg': (30, 30, 30, 215), 'cardText': (255, 255, 255), 'cardNote': (228, 228, 228),  # the result card
@@ -349,12 +350,12 @@ PALETTES = {
         'fieldBorderFocus': (112, 148, 204), 'fieldText': (235, 235, 228),
         'accent': (112, 148, 204), 'selectedOption': (62, 88, 42), 'confirm': (168, 66, 54),
         'neutral': (96, 98, 94), 'statusBg': (222, 224, 214, 238), 'statusText': (28, 30, 26),
-        'error': (240, 112, 100), 'success': (126, 200, 112), 'warning': (240, 170, 72),
+        'error': (240, 112, 100), 'success': (126, 200, 112), 'warning': (240, 170, 72), 'link': (128, 160, 210),
         'infoBox': (50, 53, 47), 'infoBoxBorder': (86, 118, 58), 'logHighlight': (84, 96, 50),
         'tooltipBg': (222, 224, 214), 'tooltipText': (28, 30, 26), 'hoverOutline': (130, 134, 126),
         'clockActive': (222, 224, 214), 'clockIdle': (66, 69, 63), 'clockText': (20, 20, 18),
         'clockTextIdle': (200, 202, 195), 'clockLow': (200, 30, 30),
-        'blunder': (240, 96, 86), 'mistake': (245, 152, 64), 'inaccuracy': (222, 196, 76),
+        'blunder': (243, 120, 111), 'mistake': (245, 152, 64), 'inaccuracy': (222, 196, 76),
         'segment': (64, 67, 61), 'segmentText': (222, 224, 214), 'accentText': (18, 22, 30),
         'bannerBg': (30, 40, 58, 230), 'bannerText': (255, 255, 255),
         'cardBg': (30, 30, 30, 215), 'cardText': (255, 255, 255), 'cardNote': (228, 228, 228),  # the result card
@@ -420,7 +421,8 @@ def shadeColor(color, amount):
 # textColor: the label's color on a button of its own color (a light one needs dark text)
 def drawButton(screen, rect, text, enabled=True, mouse_pos=(-1, -1), arrow=None, color=None, size=None,
                textColor=None):
-    hovered = enabled and rect.collidepoint(mouse_pos)
+    # a finger leaves no pointer behind: on a touch screen a button lights up only while it's held down
+    hovered = enabled and rect.collidepoint(mouse_pos) and (MOUSE_HELD[0] or not browser.touchScreen())
     pressed = hovered and MOUSE_HELD[0]
     if not enabled:
         fill = UI['buttonDisabled']
@@ -592,7 +594,7 @@ def drawTextField(screen, rect, field, focused, mouse_pos=(-1, -1), showPassword
         toggle = passwordToggleRect(rect)
         if toggle.collidepoint(mouse_pos):
             p.draw.rect(screen, p.Color(UI['segment']), toggle, border_radius=4)
-        label = get_text_surface("Hide" if showPassword else "Show", 20, UI['accent'], sans=True)
+        label = get_text_surface("Hide" if showPassword else "Show", 20, UI['link'], sans=True)
         screen.blit(label, (toggle.centerx - label.get_width() / 2, toggle.centery - label.get_height() / 2 + 1))
 
 
@@ -634,22 +636,29 @@ def touchWording(text):
     return text
 
 
+PARAGRAPH_BREAK = "\n\n"  # between the paragraphs of one text (a card's parts)
+
+
 # splits text into lines that fit in maxWidth
 def wrapText(text, font, maxWidth, touch=False):
     text = i18n.tr(text)  # the lines are cut from the translation
     if touch:
         text = touchWording(text)
     lines = []
-    line = ""
-    for word in text.split():
-        candidate = (line + " " + word).strip()
-        if line and font.size(candidate)[0] > maxWidth:
+    # paragraphs (texts joined with PARAGRAPH_BREAK) keep an empty line between them
+    for paragraph in (part for part in text.split(PARAGRAPH_BREAK) if part.strip()):
+        if lines:
+            lines.append("")
+        line = ""
+        for word in paragraph.split():
+            candidate = (line + " " + word).strip()
+            if line and font.size(candidate)[0] > maxWidth:
+                lines.append(line)
+                line = word
+            else:
+                line = candidate
+        if line:
             lines.append(line)
-            line = word
-        else:
-            line = candidate
-    if line:
-        lines.append(line)
     return lines
 
 
@@ -724,7 +733,7 @@ def drawMenuIcon(screen, rect):
 
 # the open menu's items over the panel, like dropdown options; states: which can be clicked (controlStates)
 def drawMenu(screen, menuRect, states, mouse_pos):
-    drawPopup(screen, sidepanel.menuItemRects(menuRect), dict(sidepanel.MENU_ITEMS), states, mouse_pos)
+    drawPopup(screen, sidepanel.menuItemRects(menuRect), sidepanel.menuLabels(browser.touchScreen()), states, mouse_pos)
 
 
 # a list opened from a button (popupItemRects): its frame and its items as buttons, with one label size

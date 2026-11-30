@@ -206,7 +206,7 @@ def drawProfile(screen, box, account):
     if account.isPremium:  # and until when, on the rating's line at the right
         until = account.premiumUntil
         premiumObj = uikit.get_fitting_text("Premium until %s" % until if until else "Premium",
-                                      width - ratingObj.get_width() - 16, 18, UI['accent'], True)
+                                      width - ratingObj.get_width() - 16, 18, UI['link'], True)
         screen.blit(premiumObj, (x + width - premiumObj.get_width(),
                                  y + ratingObj.get_height() - premiumObj.get_height()))
     y += 36
@@ -293,12 +293,12 @@ def drawAccountWindow(screen, view, fields, focus, message, busy, account, rows,
         if 'forgot' in rects:  # a link rather than a button: it's the way out of a sign-in that doesn't work
             rect = rects['forgot']
             hovered = rect.collidepoint(mouse_pos) and not busy
-            linkObj = get_text_surface("Forgot password?", 22, UI['textDim'] if busy else UI['accent'], sans=True)
+            linkObj = get_text_surface("Forgot password?", 22, UI['textDim'] if busy else UI['link'], sans=True)
             linkPos = (rect.centerx - linkObj.get_width() / 2, rect.centery - linkObj.get_height() / 2)
             screen.blit(linkObj, linkPos)
             if hovered:
                 y = linkPos[1] + linkObj.get_height()
-                p.draw.line(screen, p.Color(UI['accent']), (linkPos[0], y), (linkPos[0] + linkObj.get_width(), y), 1)
+                p.draw.line(screen, p.Color(UI['link']), (linkPos[0], y), (linkPos[0] + linkObj.get_width(), y), 1)
     elif view == 'profile':
         drawProfile(screen, box, account)
         messageY = rects['games'].y - 34

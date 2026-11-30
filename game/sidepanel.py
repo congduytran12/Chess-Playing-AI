@@ -1,6 +1,7 @@
 """The side panel: which controls it shows (panelRows, panelLayout), player strips, the move list, the evaluation
 graph, review info, the coach's card, puzzle info, tooltips and disabled reasons, chat bubbles and the result card."""
 import pygame as p
+import re
 import browser
 import hints
 import i18n
@@ -154,6 +155,16 @@ def dropdownOptionRects(rect, count):
 LANGUAGE_MENU_LABEL = "Language / Ngôn ngữ"  # in both languages: whoever can't read the game's can read this
 MENU_ITEMS = [('save', "Save game (PGN)"), ('load', "Load game (PGN)"), ('flip', "Flip board (F)"),
               ('language', LANGUAGE_MENU_LABEL), ('settings', "Settings"), ('help', "How to play (H)")]
+
+
+# the menu's labels: on a phone or tablet without the keyboard shortcuts in brackets ("Flip board (F)")
+def menuLabels(touch=False):
+    labels = dict(MENU_ITEMS)
+    if touch:
+        labels = {name: re.sub(r" \([A-Z]\)$", "", label) for name, label in labels.items()}
+    return labels
+
+
 MENU_WIDTH = 250
 MENU_GAP = 4  # between the items
 MENU_PADDING = 6  # between the items and the menu's frame, and between the frame and its button
@@ -200,6 +211,22 @@ def promptRects():
     return panel, accept, decline
 
 
+# the clock's box in a player strip
+def stripClockRect(strip):
+    return p.Rect(strip.right - scaled(12) - scaled(96), strip.y + scaled(8), scaled(96), scaled(36))
+
+
+# text drawn at most maxWidth wide: translated first, then cut and ended in "..." when it's wider
+def ellipsized(text, maxWidth, size, color, bold=True):
+    text = i18n.tr(text)
+    surface = get_text_surface(text, size, color, bold)
+    if surface.get_width() <= maxWidth:
+        return surface
+    while text and get_text_surface(text.rstrip() + "...", size, color, bold).get_width() > maxWidth:
+        text = text[:-1]
+    return get_text_surface(text.rstrip() + "...", size, color, bold)
+
+
 # name, captured pieces, material lead and clock of one player, and an optional note after the name
 # y: the strip's top (panelAreas); it spans the panel's width, and its insides grow with the layout's scale
 # toMove: this player moves next (a game in progress): an accent bar at the strip's edge and a ring round the
@@ -217,13 +244,19 @@ def drawPlayerStrip(screen, y, color, name, captured, advantage, clockMs, clockA
         p.draw.circle(screen, p.Color(UI['accent']), marker, scaled(7) + scaled(3))
     p.draw.circle(screen, p.Color('white' if color == 'w' else 'black'), marker, scaled(7))
     p.draw.circle(screen, p.Color(UI['text']), marker, scaled(7), 1)
-    nameObj = get_text_surface(name, scaled(18), UI['text'], True)
+    # the name and note stop short of the clock: cut with "..." (the note keeps its room unless the name would get
+    # less than half the space)
+    room = (stripClockRect(rect).x if clockMs is not None else rect.right - scaled(10)) - scaled(8) - (rect.x + scaled(32))
+    nameWidth = get_text_surface(name, scaled(18), UI['text'], True).get_width()
+    noteWidth = scaled(8) + get_text_surface(note, scaled(17), UI['textDim'], False).get_width() if note else 0
+    nameRoom = room if nameWidth + noteWidth <= room else max(room - noteWidth, room // 2)
+    nameObj = ellipsized(name, nameRoom, scaled(18), UI['text'], True)
     screen.blit(nameObj, (rect.x + scaled(32), nameY - nameObj.get_height() / 2))
     nameEnd = rect.x + scaled(32) + nameObj.get_width()
-    if note:  # e.g. "thinking..." while the computer searches
-        noteObj = get_text_surface(note, scaled(17), UI['textDim'], False)
-        screen.blit(noteObj, (rect.x + scaled(40) + nameObj.get_width(), nameY - noteObj.get_height() / 2))
-        nameEnd = rect.x + scaled(40) + nameObj.get_width() + noteObj.get_width()
+    if note and room - nameObj.get_width() - scaled(8) > scaled(20):  # e.g. "thinking..." while the computer searches
+        noteObj = ellipsized(note, room - nameObj.get_width() - scaled(8), scaled(17), UI['textDim'], False)
+        screen.blit(noteObj, (nameEnd + scaled(8), nameY - noteObj.get_height() / 2))
+        nameEnd += scaled(8) + noteObj.get_width()
 
     # captured pieces, grouped by type, then the material lead
     x = rect.x + scaled(10)
@@ -240,7 +273,7 @@ def drawPlayerStrip(screen, y, color, name, captured, advantage, clockMs, clockA
                               rect.y + scaled(26) + scaled(12) - leadObj.get_height() / 2))
 
     if clockMs is not None:
-        clockRect = p.Rect(rect.right - scaled(12) - scaled(96), rect.y + scaled(8), scaled(96), scaled(36))
+        clockRect = stripClockRect(rect)
         clockBg = UI['clockActive'] if clockActive else UI['clockIdle']
         p.draw.rect(screen, p.Color(clockBg), clockRect, border_radius=6)
         if clockActive and clockMs < 20000:
@@ -792,6 +825,40 @@ def drawReviewInfo(screen, rect, moveLog, ply, analysis, marks, isCheckmate, res
     screen.blit(uikit.get_fitting_text(second, width, scaled(17), UI['textDim'], False), (rect.x + inset, rect.y + scaled(29)))
 
 
+COACH_MIN_TEXT = 24  # portrait: the coach card's smallest text in canvas pixels (about 12 CSS px on a phone)
+
+
+# the smallest text size of the coach's card: in portrait still readable on a phone
+def coachSmallestText():
+    return max(scaled(11), COACH_MIN_TEXT) if uikit.LAYOUT.kind == 'portrait' else scaled(11)
+
+
+# (font, lines, fits) of the coach card's text in rect: the largest size from scaled(16) down to smallest whose
+# lines fit under the title
+def coachTextFit(text, rect, smallest):
+    inset = scaled(8)
+    top = rect.y + scaled(5) + get_text_surface("Coach", scaled(17), UI['text'], True).get_height() + scaled(3)
+    width = rect.width - 2 * inset
+    for size in range(max(scaled(16), smallest), smallest - 1, -1):
+        font = get_font(size, False)
+        lines = wrapText(text, font, width)
+        if len(lines) * font.get_linesize() <= rect.bottom - inset - top:
+            return font, lines, True
+    return font, lines, False
+
+
+# where the coach's card goes: area (the move list's in landscape); in portrait from the bottom player strip down to
+# area's bottom, growing up over the board (to growTop at most) until its text fits at a readable size
+def coachCardRect(text, area, growTop=None):
+    if growTop is None:
+        return area
+    rect = area.copy()
+    while rect.y > growTop and not coachTextFit(text, rect, coachSmallestText())[2]:
+        rect.y = max(growTop, rect.y - scaled(12))
+        rect.height = area.bottom - rect.y
+    return rect
+
+
 # the coach's explanation in a box (title, text and "Close"); the text shrinks to fit and ends in "..." if it still
 # doesn't
 def drawCoachCard(screen, rect, text, note=None):
@@ -805,12 +872,7 @@ def drawCoachCard(screen, rect, text, note=None):
     close = get_text_surface("Close", scaled(13), UI['textDim'], False)
     screen.blit(close, (rect.right - inset - close.get_width(), rect.y + scaled(7)))
     top = rect.y + scaled(5) + title.get_height() + scaled(3)
-    width = rect.width - 2 * inset
-    for size in range(scaled(16), scaled(10), -1):
-        font = get_font(size, False)
-        lines = wrapText(text, font, width)
-        if len(lines) * font.get_linesize() <= rect.bottom - inset - top:
-            break
+    font, lines, _ = coachTextFit(text, rect, coachSmallestText())
     room = max(1, (rect.bottom - inset - top) // font.get_linesize())
     if len(lines) > room:
         lines = lines[:room]
@@ -819,6 +881,7 @@ def drawCoachCard(screen, rect, text, note=None):
         screen.blit(font.render(line, True, p.Color(UI['text'])), (rect.x + inset, top + i * font.get_linesize()))
 
 
+NEXT_PUZZLE_TOOLTIP = "Go on to the next puzzle"
 TOOLTIP_DELAY_MS = 600  # the pointer rests on a control this long before its tooltip shows
 TOOLTIP_SIZE = 22  # sans font
 # what each panel control does; names as in panelRows()
@@ -856,7 +919,10 @@ TOOLTIPS = {
 
 
 # the tooltip of an enabled panel control; online, Undo asks the opponent and Restart leaves the room
-def tooltipText(name, connected=False, signedIn=False, puzzle=False):
+# solved: the puzzle is done, so its Skip button says Next puzzle (and costs nothing)
+def tooltipText(name, connected=False, signedIn=False, puzzle=False, solved=False):
+    if puzzle and solved and name == 'skip':
+        return NEXT_PUZZLE_TOOLTIP
     if puzzle and name == 'restart':
         return "Try this puzzle again (R)"
     if puzzle and name == 'explain':
@@ -917,8 +983,8 @@ def disabledReason(name, gameOver=False, online=False, connected=False, humanTur
         return "Make a move first"
     elif name == 'load' and online:
         return "Leave online play first"
-    elif name == 'join' and not roomCode:
-        return "Type a room code first"
+    elif name == 'join' and not roomCode:  # none, or only part of one
+        return "Type the room's 6-digit code first"
     elif name == 'chat' and chatWait:
         return "Wait a moment"
     elif name == 'analyze':
