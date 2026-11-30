@@ -1,8 +1,3 @@
-'''
-    If you want to play as black or wants to flip the board set :
-    self.playerWantsToPlayAsBlack = True
-'''
-
 # Responsible for storing all information about current state of chess game, determining valid move, able to undo moves ...
 
 # from a square in every direction: the four orthogonal ones (indexes 0-3), then the four diagonal ones (4-7)
@@ -31,31 +26,14 @@ class GameState():
             ['wp', 'wp', 'wp', 'wp', 'wp', 'wp', 'wp', 'wp'],
             ['wR', 'wN', 'wB', 'wQ', 'wK', 'wB', 'wN', 'wR']]
 
-        self.board1 = [
-            ['wR', 'wN', 'wB', 'wQ', 'wK', 'wB', 'wN', 'wR'],
-            ['wp', 'wp', 'wp', 'wp', 'wp', 'wp', 'wp', 'wp'],
-            ['--', '--', '--', '--', '--', '--', '--', '--'],
-            ['--', '--', '--', '--', '--', '--', '--', '--'],
-            ['--', '--', '--', '--', '--', '--', '--', '--'],
-            ['--', '--', '--', '--', '--', '--', '--', '--'],
-            ['bp', 'bp', 'bp', 'bp', 'bp', 'bp', 'bp', 'bp'],
-            ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR']]
-
         self.moveFunctions = {'p': self.getPawnMoves, 'R': self.getRookMoves, 'N': self.getKnightMoves,
                               'B': self.getBishopMoves, 'Q': self.getQueenMoves, 'K': self.getKingMoves}
         self.whiteToMove = True
-        # set playerWantsToPlayAsBlack = True if you want to flip board and play as black
-        self.playerWantsToPlayAsBlack = False
-        Move.is_playing_as_black = self.playerWantsToPlayAsBlack
         self.moveLog = []
         self.startFen = None  # the FEN the game started from (fromFen); None: the usual starting position
         # keeping track of king positions to prevent from checks and also it makes castling easier
-        if (self.playerWantsToPlayAsBlack):
-            self.whiteKinglocation = (0, 4)
-            self.blackKinglocation = (7, 4)
-        else:
-            self.whiteKinglocation = (7, 4)
-            self.blackKinglocation = (0, 4)
+        self.whiteKinglocation = (7, 4)
+        self.blackKinglocation = (0, 4)
         self.checkmate = False
         self.stalemate = False
         self.inCheck = False
@@ -349,28 +327,16 @@ class GameState():
     def getPawnMoves(self, row, col, moves):
         piecePinned, pinDirection = self.pinOf(row, col)
 
-        if (self.playerWantsToPlayAsBlack == True):
-            if self.whiteToMove:
-                moveAmount = 1
-                startRow = 1
-                enemyColor = 'b'
-                kingRow, kingCol = self.whiteKinglocation
-            else:
-                moveAmount = -1
-                startRow = 6
-                enemyColor = 'w'
-                kingRow, kingCol = self.blackKinglocation
+        if self.whiteToMove:
+            moveAmount = -1
+            startRow = 6
+            enemyColor = 'b'
+            kingRow, kingCol = self.whiteKinglocation
         else:
-            if self.whiteToMove:
-                moveAmount = -1
-                startRow = 6
-                enemyColor = 'b'
-                kingRow, kingCol = self.whiteKinglocation
-            else:
-                moveAmount = 1
-                startRow = 1
-                enemyColor = 'w'
-                kingRow, kingCol = self.blackKinglocation
+            moveAmount = 1
+            startRow = 1
+            enemyColor = 'w'
+            kingRow, kingCol = self.blackKinglocation
 
         if self.board[row + moveAmount][col] == "--":  # first square move
             # if piece is not pinned then its fine or if it is pinned along the file (king behind or in front) then we can still move
@@ -745,8 +711,6 @@ class castleRights():
 
 
 class Move():
-    is_playing_as_black = False
-
     # mapping keys to values
     # board[0][0] position in chess board is denoted as a7 (position of Black Rook)
 
@@ -774,12 +738,8 @@ class Move():
         self.moveID = self.startRow * 1000 + self.startCol * \
             100 + self.endRow * 10 + self.endCol
         # pawn promotion
-        if (Move.is_playing_as_black):
-            self.isPawnPromotion = (self.pieceMoved == "wp" and self.endRow == 7) or (
-                self.pieceMoved == "bp" and self.endRow == 0)
-        else:
-            self.isPawnPromotion = (self.pieceMoved == "wp" and self.endRow == 0) or (
-                self.pieceMoved == "bp" and self.endRow == 7)
+        self.isPawnPromotion = (self.pieceMoved == "wp" and self.endRow == 0) or (
+            self.pieceMoved == "bp" and self.endRow == 7)
         # en passant
         self.isEnpassantMove = isEnpassantMove
         # piece a promoting pawn becomes ('Q', 'R', 'B' or 'N'), chosen before the move is made

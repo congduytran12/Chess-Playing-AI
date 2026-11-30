@@ -278,3 +278,18 @@ class AccountClientTest(unittest.TestCase):
         client = self.client({'set_password': account.AccountError("That link has expired", 401)})
         with self.assertRaises(account.AccountError):
             asyncio.run(client.setPassword("access", "newsecret1", "r1"))
+
+    def test_an_answer_that_is_not_a_json_object_is_an_account_error(self):
+        original = account._postBlocking
+        try:
+            for status, text, message in ((500, '["oops"]', "Server error 500"), (502, '<html>Bad gateway</html>',
+                                          "Server error 502"), (400, '{"error": 3}', "Server error 400"),
+                                          (200, '[1, 2]', "The server sent an unexpected answer"),
+                                          (403, '{"error": "No"}', "No")):
+                with self.subTest(status=status, text=text):
+                    account._postBlocking = lambda body: (status, text)
+                    with self.assertRaises(account.AccountError) as caught:
+                        asyncio.run(account.Account()._post({'action': 'me'}))
+                    self.assertEqual((caught.exception.args[0], caught.exception.status), (message, status))
+        finally:
+            account._postBlocking = original

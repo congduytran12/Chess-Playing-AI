@@ -118,3 +118,46 @@ class HintMatchTraceTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HintMatchDeadEngineTest(unittest.TestCase):
+    def test_an_engine_that_dies_on_the_last_move_voids_the_game(self):
+        import asyncio
+        import chessAi
+        import stockfish
+
+        class Stand:
+            name, state = 'stand-in', 'ready'
+
+            async def ready(self, seconds):
+                return True
+
+            def close(self):
+                pass
+
+        computer, hint = Stand(), Stand()
+
+        async def mate(gs, moves, level=None, history=None):
+            computer.state = 'failed'  # it died: this move came from the fallback
+            return gs.findMoveBySan('Qh4#', moves)
+        saved = (hint_match.setUpEngines, stockfish.engine, stockfish.hintEngine, stockfish.findBestMove,
+                 hint_match.winning_hint.predictor, list(chessAi.LEVELS))
+        try:
+            hint_match.setUpEngines = lambda *args: None
+            stockfish.engine, stockfish.hintEngine, hint_match.winning_hint.predictor = computer, hint, Stand()
+            stockfish.findBestMove = mate
+            with self.assertRaises(SystemExit) as caught:  # the fallback mated: no result, --resume replays it
+                asyncio.run(hint_match.playGame('adaptive-wdl', ['f3', 'e5', 'g4'], 'w', 1.0, 'desktop', 'time', 1,
+                                                None))
+            self.assertIn('not counted', str(caught.exception))
+        finally:
+            (hint_match.setUpEngines, stockfish.engine, stockfish.hintEngine, stockfish.findBestMove,
+             hint_match.winning_hint.predictor, chessAi.LEVELS[:]) = saved
+
+
+class HintMatchRecordTest(unittest.TestCase):
+    def test_hint_seconds_are_a_mean_per_move_not_per_game(self):
+        games = [{'meanHintSeconds': 4.0, 'hintMoves': 30}, {'meanHintSeconds': 10.0, 'hintMoves': 10},
+                 {'meanHintSeconds': 6.0, 'trace': [{'side': 'hint'}, {'side': 'computer'}] * 20}]
+        self.assertAlmostEqual(hint_match.meanHintSeconds(games), (120 + 100 + 120) / 60)
+        self.assertEqual(hint_match.meanHintSeconds([]), 0)

@@ -261,6 +261,29 @@ class AccountApiTest(unittest.TestCase):
         self.assertIs(api.ACTIONS['mistakes'], api.listMistakes)
         self.assertIs(api.ACTIONS['mistake_result'], api.mistakeResult)
 
+    def test_a_game_id_is_a_number_not_true(self):
+        with self.assertRaises(api.ApiError):
+            api.getGame({'id': True})
+        saved = []
+        self.fake.rest = lambda method, path, **kwargs: saved.append(method) or [{'id': 7}]
+        api.rest = self.fake.rest
+        game = {'mode': 'ai', 'result': '1-0', 'pgn': '1. e4 *', 'id': True, 'ai_level': True}
+        self.assertEqual(api.saveGame({'game': game}), {'id': 7})
+        self.assertEqual(saved, ['POST'])  # a new game, not an update of game 1
+
+    def test_an_unexpected_answer_from_supabase_is_a_clean_error(self):
+        original = (api.SUPABASE_URL, api.SERVICE_KEY)
+        api.SUPABASE_URL, api.SERVICE_KEY = 'https://example.invalid', 'key'
+        try:
+            api.supabase = lambda method, path, token=None, **kwargs: Response(200, {'access_token': 't'})  # no user
+            answer = api.app.test_client().post('/api/account', json={
+                'action': 'login', 'login': 'duy@example.com', 'password': 'secret123'})
+            self.assertEqual(answer.status_code, 502)
+            self.assertEqual(answer.get_json(), {'error': 'The account service sent an unexpected answer'})
+            self.assertEqual(api.authErrorMessage(Response(400, ['not', 'an', 'object'])), 'Sign-in failed')
+        finally:
+            api.SUPABASE_URL, api.SERVICE_KEY = original
+
     # --- Premium
 
     def test_premium_comes_from_the_profile(self):

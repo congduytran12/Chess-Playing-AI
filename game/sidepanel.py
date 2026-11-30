@@ -950,9 +950,9 @@ RESULT_CARD_NOTE_TOUCH = "Tap the board to see the final position"  # phones and
 # (title, note, rects) of the result card: rects has the 'card' and one rect per button name
 # (on the canvas, in the middle of the board; as large as the panel's buttons in portrait, for touch)
 def resultCardLayout(text, buttons):
-    titleObj = uikit.get_fitting_text(text, BOARD_WIDTH - 120, scaled(42), "white")
+    titleObj = uikit.get_fitting_text(text, BOARD_WIDTH - 120, scaled(42), UI['cardText'])
     note = RESULT_CARD_NOTE_TOUCH if browser.touchScreen() else RESULT_CARD_NOTE
-    noteObj = get_text_surface(note, scaled(19), (228, 228, 228), False)
+    noteObj = get_text_surface(note, scaled(19), UI['cardNote'], False)
     buttonWidth, gap, rowHeight = scaled(170), scaled(16), uikit.LAYOUT.rowHeight
     rowWidth = len(buttons) * buttonWidth + (len(buttons) - 1) * gap
     width = max(titleObj.get_width(), noteObj.get_width(), rowWidth) + scaled(60)
@@ -1040,7 +1040,7 @@ def drawEndGameText(screen, text, buttons, mouse_pos):
     titleObj, noteObj, rects = resultCardLayout(text, buttons)
     card = rects['card']
     shade = p.Surface(card.size, p.SRCALPHA)
-    p.draw.rect(shade, (30, 30, 30, 215), shade.get_rect(), border_radius=14)
+    p.draw.rect(shade, UI['cardBg'], shade.get_rect(), border_radius=14)
     screen.blit(shade, card.topleft)
     screen.blit(titleObj, (card.centerx - titleObj.get_width() / 2, card.y + scaled(18)))
     screen.blit(noteObj, (card.centerx - noteObj.get_width() / 2, card.y + scaled(18) + 4 + titleObj.get_height()))

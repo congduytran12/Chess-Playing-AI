@@ -3026,11 +3026,11 @@ async def main():
                 screen.blit(textObj, textLoc)
                 # Connection Indicator (Traffic Light System)
                 if "HEALTHY" in net.last_status or "READY" in net.last_status:
-                    dot_color = p.Color('green')
+                    dot_color = p.Color(UI['success'])
                 elif "CONNECTING" in net.last_status or "INITIALIZING" in net.last_status or "RETRYING" in net.last_status:
-                    dot_color = p.Color('orange')
+                    dot_color = p.Color(UI['warning'])
                 else:
-                    dot_color = p.Color('red')
+                    dot_color = p.Color(UI['error'])
                 p.draw.circle(screen, dot_color, (textLoc.x + textObj.get_width() + scaled(15),
                                                   textLoc.y + textObj.get_height() / 2), scaled(6))
                 # whether the opponent is there (the connection details go to the console)

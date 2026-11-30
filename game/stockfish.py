@@ -694,7 +694,7 @@ async def findBestMove(gs, validMoves, level=None, history=()):
     candidates = nonRepetitionMoves(gs, validMoves, history)
     repeating = repeatingMoves(validMoves, candidates)
     name, seconds = chessAi.LEVELS[level][:2]
-    if len(validMoves) > 1 and not gs.playerWantsToPlayAsBlack and await engine.ready(READY_WAIT):
+    if len(validMoves) > 1 and await engine.ready(READY_WAIT):
         chosen = await stockfishChoice(engine, gs, validMoves, candidates, level, seconds)
         if chosen is not None:
             move, score, repeats = chosen
@@ -715,7 +715,7 @@ async def findBestMove(gs, validMoves, level=None, history=()):
 async def searchPosition(gs, validMoves, seconds, history=()):
     """Like chessAi.searchPosition: (score for the side to move in pawns, best move, depth), searched by Stockfish
     at full strength when it is there (depth is then 0: Stockfish keeps it to itself)."""
-    if validMoves and not gs.playerWantsToPlayAsBlack and await engine.ready(READY_WAIT):
+    if validMoves and await engine.ready(READY_WAIT):
         result = await engineSearch(engine, gs, validMoves, seconds)
         if result is not None:
             return result
@@ -862,7 +862,7 @@ def alternativeHolds(score, best, margin=ALTERNATIVE_MARGIN):
 async def analyzePosition(gs, validMoves, seconds, history=()):
     """Like searchPosition, for the analysis after the game: searched by the hint engine (the full build), which it
     waits for while it loads, so one game's scores all come from the same engine."""
-    if validMoves and not gs.playerWantsToPlayAsBlack and await hintEngine.ready(HINT_START_SECONDS):
+    if validMoves and await hintEngine.ready(HINT_START_SECONDS):
         result = await engineSearch(hintEngine, gs, validMoves, seconds)
         if result is not None:
             return result
@@ -872,7 +872,7 @@ async def analyzePosition(gs, validMoves, seconds, history=()):
 async def evaluate(gs, seconds):
     """The position's score for the side to move in pawns from a short Stockfish search, or None when Stockfish
     isn't ready or is busy (the caller then judges for itself)."""
-    if engine.state != 'ready' or engine.busy or gs.playerWantsToPlayAsBlack:
+    if engine.state != 'ready' or engine.busy:
         return None
     found = await engine.go(moveCodes(gs), seconds, start=gs.startFen)
     return found[1] if found else None

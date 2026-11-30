@@ -389,7 +389,7 @@ async def playGame(policy, opening, hintColor, scale, profile, budget, hintThrea
     game = {'policy': policy, 'profile': profile, 'budget': budget, 'scale': scale, 'computer': computerName,
             'opening': ' '.join(opening), 'hintColor': hintColor, 'result': result, 'reason': reason,
             'hintScore': hintScore, 'plies': len(sans), 'tries': tries,
-            'meanHintSeconds': round(sum(hintTimes) / len(hintTimes), 2) if hintTimes else 0,
+            'meanHintSeconds': round(sum(hintTimes) / len(hintTimes), 2) if hintTimes else 0, 'hintMoves': len(hintTimes),
             'minHintEval': min(known, default=None), 'finalHintEval': known[-1] if known else None,
             'wallSeconds': round(time.time() - started), 'sans': sans}
     game.update(traceSummary(plies))
@@ -499,12 +499,26 @@ def gitCommit(*options):
                           text=True).stdout.strip()
 
 
+def hintMoves(game):
+    """How many moves the hint played in a game (older games don't say: their trace does, or they count as one)."""
+    if 'hintMoves' in game:
+        return game['hintMoves']
+    return sum(1 for p in game.get('trace') or [] if p['side'] == 'hint') or 1
+
+
+def meanHintSeconds(games):
+    """The mean seconds the hint was given per move over all the games' moves, not per game (a long game's moves
+    count as many as they are)."""
+    moves = sum(hintMoves(g) for g in games)
+    return sum(g['meanHintSeconds'] * hintMoves(g) for g in games) / max(1, moves)
+
+
 def record(folder, settings, games, verdict, minutes):
     wins, draws, losses = tally(games)
     n = len(games)
     low, high = wilson(wins, n)
     commit = gitCommit('--short')
-    mean = sum(g['meanHintSeconds'] for g in games) / max(1, n)
+    mean = meanHintSeconds(games)
     row = ('| %s | %s | %s | %s | %s | %s | %s | %d | +%d =%d -%d | %.0f%% (%.0f-%.0f%%) | %.1f%% | %s | %.1f | %.0f | %s |'
            % (datetime.date.today().isoformat(), commit, settings['policy'], settings['profile'],
               settings['budget'], settings['scale'], settings['openings'], n, wins, draws, losses, 100 * wins / max(1, n),
@@ -687,6 +701,8 @@ async def calibrateEngine(command, threads, hint):
             if engine.lastNps:
                 rates.append(engine.lastNps)
     engine.close()
+    if not rates:
+        raise SystemExit("%s never reported its speed (no 'nps' in its info lines)" % command)
     return round(sum(rates) / len(rates))
 
 

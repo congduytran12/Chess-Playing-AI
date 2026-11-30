@@ -331,6 +331,7 @@ PALETTES = {
         'blunder': (200, 30, 30), 'mistake': (225, 110, 0), 'inaccuracy': (185, 150, 0),
         'segment': (222, 222, 214), 'segmentText': (45, 45, 45), 'accentText': (255, 255, 255),
         'bannerBg': (30, 40, 58, 230), 'bannerText': (255, 255, 255),
+        'cardBg': (30, 30, 30, 215), 'cardText': (255, 255, 255), 'cardNote': (228, 228, 228),  # the result card
         'scrollTrack': (219, 221, 190), 'scrollThumb': (150, 160, 124),
         'graphWhite': (250, 250, 244), 'graphBlack': (98, 102, 90), 'graphEdge': (150, 152, 140),
         'graphMiddle': (160, 162, 150),
@@ -356,6 +357,7 @@ PALETTES = {
         'blunder': (240, 96, 86), 'mistake': (245, 152, 64), 'inaccuracy': (222, 196, 76),
         'segment': (64, 67, 61), 'segmentText': (222, 224, 214), 'accentText': (18, 22, 30),
         'bannerBg': (30, 40, 58, 230), 'bannerText': (255, 255, 255),
+        'cardBg': (30, 30, 30, 215), 'cardText': (255, 255, 255), 'cardNote': (228, 228, 228),  # the result card
         'scrollTrack': (54, 57, 51), 'scrollThumb': (112, 118, 104),
         'graphWhite': (214, 216, 206), 'graphBlack': (24, 25, 22), 'graphEdge': (130, 133, 124),
         'graphMiddle': (110, 113, 104),

@@ -90,7 +90,14 @@ def authErrorMessage(res):
         body = res.json()
     except ValueError:
         body = {}
+    if not isinstance(body, dict):
+        body = {}
     return body.get('msg') or body.get('error_description') or body.get('message') or 'Sign-in failed'
+
+
+# a row id: an int, never a bool (True is an int in Python and in JSON's reading of it)
+def rowId(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def text(data, key, limit=200):
@@ -302,14 +309,14 @@ def saveGame(data):
     row = {
         'user_id': userId,
         'mode': mode,
-        'ai_level': level if mode == 'ai' and isinstance(level, int) else None,
+        'ai_level': level if mode == 'ai' and rowId(level) else None,
         'color': game.get('color') if game.get('color') in ('w', 'b') else None,
         'opponent': str(game.get('opponent') or '')[:60],
         'result': result,
         'pgn': pgn,
     }
     gameId = game.get('id')
-    if isinstance(gameId, int):
+    if rowId(gameId):
         rows = rest('PATCH', 'games', params={'id': 'eq.%d' % gameId, 'user_id': 'eq.' + userId},
                     json=row, headers={'Prefer': 'return=representation'})
         if rows:
@@ -328,7 +335,7 @@ def listGames(data):
 def getGame(data):
     userId = currentUser(data)
     gameId = data.get('id')
-    if not isinstance(gameId, int):
+    if not rowId(gameId):
         raise ApiError('Missing game id')
     rows = rest('GET', 'games', params={'id': 'eq.%d' % gameId, 'user_id': 'eq.' + userId, 'select': 'id,pgn'})
     if not rows:
@@ -512,7 +519,7 @@ def listMistakes(data):
 def mistakeResult(data):
     userId = currentUser(data)
     mistakeId = data.get('id')
-    if not isinstance(mistakeId, int) or isinstance(mistakeId, bool):
+    if not rowId(mistakeId):
         raise ApiError('Missing mistake id')
     rows = rest('GET', 'mistakes', params={'id': 'eq.%d' % mistakeId, 'user_id': 'eq.' + userId, 'select': 'id,solved'})
     if not rows:
@@ -555,6 +562,10 @@ def account():
         return jsonify(ACTIONS[data['action']](data)), 200, CORS_HEADERS
     except ApiError as e:
         return jsonify({'error': e.message}), e.status, CORS_HEADERS
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+        # Supabase answered with something of another shape than expected (not JSON, a field or row missing)
+        print(f"[account] {data['action']}: unexpected answer from the account service: {e!r}")
+        return jsonify({'error': 'The account service sent an unexpected answer'}), 502, CORS_HEADERS
 
 
 # Vercel's Python runtime serves the Flask 'app'

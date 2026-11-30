@@ -441,16 +441,14 @@ def scoreBoard(gs):
             if square == "--":
                 continue
             piece = square[1]
-            # Map the row back to standard coordinates if the board is flipped
-            eval_row = 7 - row if gs.playerWantsToPlayAsBlack else row
             if piece == "K":
-                kings.append((square[0], eval_row, col))
+                kings.append((square[0], row, col))
                 continue
             # score positionally based on piece type
             if piece == "p":
-                piecePositionScore = piecePositionScores[square][eval_row][col]
+                piecePositionScore = piecePositionScores[square][row][col]
             else:
-                piecePositionScore = piecePositionScores[piece][eval_row][col]
+                piecePositionScore = piecePositionScores[piece][row][col]
                 material += pieceScore[piece]
             value = pieceScore[piece] + piecePositionScore * .1
             score += value if square[0] == 'w' else -value

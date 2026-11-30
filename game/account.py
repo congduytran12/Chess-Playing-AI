@@ -112,9 +112,14 @@ class Account:
         try:
             data = json.loads(text) if text else {}
         except ValueError:
-            data = {}
+            data = None
         if status != 200:
-            raise AccountError(data.get('error') or ("Can't reach the server" if status == 0 else "Server error %d" % status), status)
+            error = data.get('error') if isinstance(data, dict) else None
+            if not isinstance(error, str) or not error:
+                error = "Can't reach the server" if status == 0 else "Server error %d" % status
+            raise AccountError(error, status)
+        if not isinstance(data, dict):  # a page in front of the API (a proxy, a captive portal) answered instead
+            raise AccountError("The server sent an unexpected answer", status)
         return data
 
     # a signed-in request; a token about to run out is refreshed first (so the request isn't refused for it), and
