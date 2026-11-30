@@ -57,11 +57,12 @@ FAKE_ENGINE = textwrap.dedent('''
                 say('bestmove d8h4')
             elif multipv > 1:  # the best line and three more, the last one clearly worse; d4 wins more often than e4
                 say('info depth 5 multipv 1 score cp 10 upperbound pv e2e4')
-                for rank, (cp, wdl, move) in enumerate([(10, '40 920 40', 'e2e4'), (5, '90 870 40', 'd2d4'),
-                                                         (-30, '10 900 90', 'a2a3'), (-200, '0 600 400', 'h2h3')], 1):
+                for rank, (cp, wdl, move) in enumerate([(10, '40 920 40', 'e2e4 e7e5'), (5, '90 870 40', 'd2d4 d7d5'),
+                                                         (-30, '10 900 90', 'a2a3 e7e5'), (-200, '0 600 400', 'h2h3 e7e5')],
+                                                        1):
                     say('info depth 6 multipv %d score cp %d wdl %s pv %s' % (rank, cp, wdl, move))
                 # stopped part way through depth 7: one line of it, which a mix of depths would list twice
-                say('info depth 7 multipv 1 score cp 8 wdl 80 880 40 pv d2d4')
+                say('info depth 7 multipv 1 score cp 8 wdl 80 880 40 pv d2d4 g8f6')
                 say('bestmove e2e4')
             else:
                 say('info depth 5 score cp 10 upperbound pv a2a3')
@@ -147,6 +148,23 @@ class StockfishTest(unittest.TestCase):
         self.assertIsNone(stockfish.parseWdl('info depth 20 score cp 12 pv e2e4'))
         self.assertTrue(stockfish.isDrawish(0.0) and stockfish.isDrawish(-0.3) and stockfish.isDrawish(0.3))
         self.assertFalse(stockfish.isDrawish(0.31) or stockfish.isDrawish(-1.5) or stockfish.isDrawish(None))
+
+    def test_the_replies_of_a_multi_line_search_come_from_its_full_depth(self):
+        async def run():
+            self.assertTrue(await stockfish.engine.ready(10))
+            return await stockfish.engine.go([], 0.05, multipv=4)
+        asyncio.run(run())
+        # depth 7 stopped after d4's line (reply Nf6); its score and chances are depth 6's, so is its reply
+        self.assertEqual(stockfish.engine.lastReplies,
+                         {'e2e4': 'e7e5', 'd2d4': 'd7d5', 'a2a3': 'e7e5', 'h2h3': 'e7e5'})
+
+    def test_a_search_after_a_reply_that_fails_sets_the_board_back(self):
+        gs = GameState()
+        move = gs.findMoveByCode('e2e4', gs.getValidMoves())
+        with self.assertRaises(AttributeError):  # a reply that can't be made: only e4 is taken back
+            asyncio.run(stockfish.searchAfterReply(gs, move, None, 0.05))
+        self.assertEqual(len(gs.moveLog), 0)
+        self.assertEqual(gs.toFen(), GameState().toFen())
 
     def test_the_winning_try_of_a_drawish_position(self):
         saved = stockfish.hintEngine

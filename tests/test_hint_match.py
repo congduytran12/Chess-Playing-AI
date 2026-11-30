@@ -60,6 +60,19 @@ class HintMatchJobsTest(unittest.TestCase):
         self.assertEqual(len(jobs), 4)
         self.assertNotEqual(jobs[0][0], jobs[2][0], "two different openings")
 
+    def test_a_grown_run_keeps_the_games_it_played(self):
+        suite = hint_match.openingSuite('book6')
+        key = lambda job: hint_match.jobKey(job[0], job[2], job[3])
+        played = [key(job) for job in hint_match.jobsFor(suite, 32)]
+        grown = [key(job) for job in hint_match.runJobs(suite, {'games': 40, 'stages': [32, 40]})]
+        self.assertEqual(len(grown), 40)
+        self.assertEqual(len(set(grown)), 40)
+        self.assertEqual(grown[:32], played, "the games already played stay in the run, first")
+        self.assertEqual(hint_match.runJobs(suite, {'games': 32}), hint_match.jobsFor(suite, 32))
+        again = [key(job) for job in hint_match.runJobs(suite, {'games': 64, 'stages': [32, 40, 64]})]
+        self.assertEqual(again[:40], grown)
+        self.assertEqual(len(set(again)), 64)
+
 
 def hintPly(ply, value, move='e2e4', best='e2e4', wdl=None, material=24, pawns=16):
     return {'side': 'hint', 'ply': ply, 'move': move, 'best': best, 'eval': value, 'wdl': wdl, 'reason': 'best',

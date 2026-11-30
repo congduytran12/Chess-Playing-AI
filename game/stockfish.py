@@ -288,11 +288,18 @@ def parseWdl(line):
 # depth that reported every line: a search stopped part way through a depth has reported only some of that depth's
 # lines, and putting them beside the lines of the depth before can list one move twice, with scores from two different
 # depths. byDepth: depth -> {rank -> (first move of its line, UCI score[, wdl])}, as parseLine and parseWdl read them
-def bestLines(byDepth):
+def fullDepth(byDepth):
+    """The deepest depth of a multipv search where every line was reported (or None)."""
     if not byDepth:
-        return []
+        return None
     most = max(len(lines) for lines in byDepth.values())
-    depth = max(d for d, lines in byDepth.items() if len(lines) == most)
+    return max(d for d, lines in byDepth.items() if len(lines) == most)
+
+
+def bestLines(byDepth):
+    depth = fullDepth(byDepth)
+    if depth is None:
+        return []
     found, seen = [], set()
     for _, line in sorted(byDepth[depth].items()):
         move, value = line[0], line[1]
@@ -428,7 +435,8 @@ class Engine:
         ranked = {}  # multipv: depth -> {rank -> (first move of its line, score, wdl or None)}
         deadline = time.time() + wait + ANSWER_GRACE
         self.lastWdl, self.lastPv, self.lastScore = None, [], None
-        self.lastReplies = {}  # multipv: each line's first move -> the reply its line expects (deepest report)
+        self.lastReplies = {}  # multipv: each line's first move -> the reply its line expects, at bestLines' depth
+        replies = {}  # multipv: depth -> {first move of a line -> its reply}
         while True:
             for line in self._take():
                 if line.startswith('info'):
@@ -446,7 +454,7 @@ class Engine:
                             ranked.setdefault(lineDepth(line), {})[found[0]] = found[1] + (parseWdl(line),)
                             pv = parsePv(line)
                             if len(pv) > 1:
-                                self.lastReplies[pv[0]] = pv[1]
+                                replies.setdefault(lineDepth(line), {})[pv[0]] = pv[1]
                 elif line.startswith('bestmove'):
                     self._searching = False
                     parts = line.split()
@@ -454,6 +462,7 @@ class Engine:
                     result = best, (scoreInPawns(score) if score else None)
                     self.lastScore = result[1]
                     if lines > 1:
+                        self.lastReplies = dict(replies.get(fullDepth(ranked), {}))
                         return result + (bestLines(ranked),)
                     return result
             if time.time() > deadline:
@@ -1102,9 +1111,11 @@ async def searchAfterReply(gs, move, reply, seconds, history=()):
     and reply; (None, None) when it can't search. A reply that ends the game is scored by the rules (mate, stalemate,
     a third repetition with history, 50 moves, too little material), not searched. gs is played on and set back."""
     gs.makeMove(move)
-    seen = list(history) + [gs.getPositionKey()]
-    gs.makeMove(reply)
+    made = 1
     try:
+        seen = list(history) + [gs.getPositionKey()]
+        gs.makeMove(reply)
+        made = 2
         if not gs.getValidMoves():
             return ((-chessAi.CHECKMATE, (0, 0, 1000)) if gs.inCheck else (chessAi.STALEMATE, (0, 1000, 0)))
         if seen.count(gs.getPositionKey()) >= 2 or gs.fiftyMoveRuleReached() or gs.insufficientMaterial():
@@ -1114,8 +1125,8 @@ async def searchAfterReply(gs, move, reply, seconds, history=()):
             return None, None
         return found[1], hintEngine.lastWdl
     finally:
-        gs.undoMove()
-        gs.undoMove()
+        for _ in range(made):  # only the moves made: one of them can raise
+            gs.undoMove()
         gs.getValidMoves()
 
 

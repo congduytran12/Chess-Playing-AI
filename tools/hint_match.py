@@ -152,6 +152,19 @@ def jobsFor(suite, games):
     return [(oid, line, color, rep) for oid, line, rep in chosen for color in ('w', 'b')][:games]
 
 
+def runJobs(suite, settings):
+    """A run's jobs. A run grown by --resume --games keeps the jobs it had (settings['stages'], the game counts it
+    was started and grown with) and adds the larger match's new jobs after them, since jobsFor spreads a different
+    number of games over different openings."""
+    stages = settings.get('stages') or [settings['games']]
+    jobs = jobsFor(suite, stages[0])
+    for games in stages[1:]:
+        have = {jobKey(oid, color, rep) for oid, _, color, rep in jobs}
+        extra = [job for job in jobsFor(suite, games) if jobKey(job[0], job[2], job[3]) not in have]
+        jobs += extra[:max(0, games - len(jobs))]
+    return jobs
+
+
 def jobKey(oid, color, rep):
     return '%s-%s-%d' % (oid, color, rep)
 
@@ -231,7 +244,10 @@ async def hintMove(policy, gs, moves, history, scale):
                 'misjudgeBonus': found.get('misjudgeBonus', 0), 'keepPenalty': found.get('keepPenalty', 0),
                 'spent': found.get('spentSeconds')}
     score, move, _ = await stockfish.searchHintPosition(gs, moves, seconds, history=history)
-    played = {'move': move, 'seconds': seconds, 'score': score, 'best': move, 'wdl': stockfish.hintEngine.lastWdl,
+    pv, wdl = stockfish.hintEngine.lastPv, stockfish.hintEngine.lastWdl
+    if move is not None and pv and pv[0] != move.getCode():
+        wdl = (0, 1000, 0) if score == 0.0 else None  # it took a repetition (a draw), or the line isn't the move's
+    played = {'move': move, 'seconds': seconds, 'score': score, 'best': move, 'wdl': wdl,
               'reason': 'best', 'tried': False}
     if config['winningTry'] and stockfish.isDrawish(score):
         found = await stockfish.searchWinningTry(gs, gs.getValidMoves(), 5.0 * scale, history=history,
@@ -406,31 +422,28 @@ def readGames(folder, retraced=False):
 
 async def retraceGame(engine, game):
     """A trace for a game played without one: every position after the opening, searched by engine (its node
-    budget), scored for the hint. Stockfish's best move isn't known, so 'best' is the move played."""
+    budget) before its move is made, as playGame's trace scores the mover's search, and scored for the hint.
+    Stockfish's best move isn't known, so 'best' is the move played."""
     gs, opening = GameState(), len(game['opening'].split())
     trace = []
     for i, san in enumerate(game['sans']):
         moves = gs.getValidMoves()
         move = gs.findMoveBySan(san, moves)
         mover = 'w' if gs.whiteToMove else 'b'
-        gs.makeMove(move)
         if i < opening:
+            gs.makeMove(move)
             continue
-        hintToMove = ('w' if gs.whiteToMove else 'b') == game['hintColor']
+        hintToMove = mover == game['hintColor']
         value, wdl = None, None
-        if gs.getValidMoves():
-            found = await engine.go([m.getCode() for m in gs.moveLog], 1.0)
-            if engine.state != 'ready' or not found:
-                raise SystemExit("the engine stopped answering: %s not retraced" % game.get('job'))
-            if found[1] is not None:
-                value = found[1] if hintToMove else -found[1]
-                if engine.lastWdl:
-                    wdl = list(engine.lastWdl if hintToMove else reversed(engine.lastWdl))
-        elif gs.inCheck:
-            value = -EVAL_CAP if hintToMove else EVAL_CAP
-        else:
-            value = 0.0
-        side = 'hint' if mover == game['hintColor'] else 'computer'
+        found = await engine.go([m.getCode() for m in gs.moveLog], 1.0)
+        if engine.state != 'ready' or not found:
+            raise SystemExit("the engine stopped answering: %s not retraced" % game.get('job'))
+        if found[1] is not None:
+            value = found[1] if hintToMove else -found[1]
+            if engine.lastWdl:
+                wdl = list(engine.lastWdl if hintToMove else reversed(engine.lastWdl))
+        gs.makeMove(move)
+        side = 'hint' if hintToMove else 'computer'
         entry = {'side': side, 'ply': i + 1, 'move': move.getCode(), 'eval': capped(value)}
         if side == 'hint':
             entry.update(best=move.getCode(), wdl=wdl, reason='retraced')
@@ -510,6 +523,7 @@ def orchestrate(args):
         with open(os.path.join(args.resume, 'run.json'), encoding='utf-8') as f:
             saved = json.load(f)
         args.budget, args.hint_threads = saved['budget'], saved['hintThreads']
+        calibrationPath = saved.get('calibration') or calibrationPath
     if args.budget == 'nodes':
         loadCalibration(calibrationPath)  # fail now, not in every game
     elif args.parallel * (args.hint_threads + 1) > (os.cpu_count() or 1) and not args.force:
@@ -521,6 +535,7 @@ def orchestrate(args):
         with open(os.path.join(folder, 'run.json'), encoding='utf-8') as f:
             settings = json.load(f)
         if args.games and args.games > settings['games']:
+            settings['stages'] = (settings.get('stages') or [settings['games']]) + [args.games]
             settings['games'] = args.games
             with open(os.path.join(folder, 'run.json'), 'w', encoding='utf-8') as f:
                 json.dump(settings, f, indent=1)
@@ -545,7 +560,7 @@ def orchestrate(args):
             json.dump(settings, f, indent=1)
     games = readGames(folder)
     done = {g['job'] for g in games}
-    jobs = [job for job in jobsFor(openingSuite(settings['openings']), settings['games'])
+    jobs = [job for job in runJobs(openingSuite(settings['openings']), settings)
             if jobKey(job[0], job[2], job[3]) not in done]
     print("run folder %s: %d games done, %d to play" % (folder, len(games), len(jobs)), flush=True)
     me = [sys.executable, os.path.abspath(__file__)]
