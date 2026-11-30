@@ -284,10 +284,6 @@ def parseWdl(line):
         return None
 
 
-# [(move code, score in pawns, wdl or None)] of a multi-line search, best first, each move once, from its deepest
-# depth that reported every line: a search stopped part way through a depth has reported only some of that depth's
-# lines, and putting them beside the lines of the depth before can list one move twice, with scores from two different
-# depths. byDepth: depth -> {rank -> (first move of its line, UCI score[, wdl])}, as parseLine and parseWdl read them
 def fullDepth(byDepth):
     """The deepest depth of a multipv search where every line was reported (or None)."""
     if not byDepth:
@@ -296,6 +292,10 @@ def fullDepth(byDepth):
     return max(d for d, lines in byDepth.items() if len(lines) == most)
 
 
+# [(move code, score in pawns, wdl or None)] of a multi-line search, best first, each move once, from its deepest
+# depth that reported every line: a search stopped part way through a depth has reported only some of that depth's
+# lines, and putting them beside the lines of the depth before can list one move twice, with scores from two different
+# depths. byDepth: depth -> {rank -> (first move of its line, UCI score[, wdl])}, as parseLine and parseWdl read them
 def bestLines(byDepth):
     depth = fullDepth(byDepth)
     if depth is None:
@@ -377,7 +377,7 @@ class Engine:
         """Searches the position after moves (Move.getCode codes from the start position, or from the FEN start)
         for seconds, at most elo strong (None: full strength). Returns (best move code or None, score in pawns for
         the side to move, or None), or None when the engine isn't ready or fails. With multipv lines (2 or more) the
-        result has a third item: [(move code, score in pawns)] for the best lines, best first."""
+        result has a third item: [(move code, score in pawns, wdl or None)] for the best lines, best first."""
         if self.state != 'ready':
             return None
         if self._lock is None:
@@ -624,6 +624,21 @@ def moveCodes(gs):
     return [move.getCode() for move in gs.moveLog]
 
 
+def foundMove(gs, found, validMoves):
+    """The legal move of an Engine.go result (found), or None."""
+    return gs.findMoveByCode(found[0], validMoves) if found and found[0] else None
+
+
+async def engineSearch(eng, gs, validMoves, seconds):
+    """(score for the side to move in pawns, best move, 0) from eng at full strength, or None when it found nothing
+    usable."""
+    found = await eng.go(moveCodes(gs), seconds, start=gs.startFen)
+    move = foundMove(gs, found, validMoves)
+    if move is not None and found[1] is not None:
+        return found[1], move, 0
+    return None
+
+
 def nonRepetitionMoves(gs, validMoves, history):
     """Moves that do not immediately claim a third occurrence, unless every move does."""
     if not history:
@@ -661,7 +676,7 @@ async def stockfishChoice(eng, gs, validMoves, candidates, level, seconds):
     findBestMove and tools/winning_hint.predictReply, so a prediction follows the same rules as the computer."""
     found = await eng.go(moveCodes(gs), seconds, LEVEL_ELO[level], start=gs.startFen,
                          search_moves=[move.getCode() for move in candidates])
-    move = gs.findMoveByCode(found[0], validMoves) if found and found[0] else None
+    move = foundMove(gs, found, validMoves)
     if move not in candidates:
         return None
     repeating = repeatingMoves(validMoves, candidates)
@@ -701,10 +716,9 @@ async def searchPosition(gs, validMoves, seconds, history=()):
     """Like chessAi.searchPosition: (score for the side to move in pawns, best move, depth), searched by Stockfish
     at full strength when it is there (depth is then 0: Stockfish keeps it to itself)."""
     if validMoves and not gs.playerWantsToPlayAsBlack and await engine.ready(READY_WAIT):
-        found = await engine.go(moveCodes(gs), seconds, start=gs.startFen)
-        move = gs.findMoveByCode(found[0], validMoves) if found and found[0] else None
-        if move is not None and found[1] is not None:
-            return found[1], move, 0
+        result = await engineSearch(engine, gs, validMoves, seconds)
+        if result is not None:
+            return result
     return await chessAi.searchPosition(gs, validMoves, seconds, history=history)
 
 
@@ -716,7 +730,7 @@ async def searchHintPosition(gs, validMoves, seconds, history=()):
         candidates = nonRepetitionMoves(gs, validMoves, history)
         found = await hintEngine.go(moveCodes(gs), seconds, start=gs.startFen,
                                     search_moves=[move.getCode() for move in candidates])
-        move = gs.findMoveByCode(found[0], validMoves) if found and found[0] else None
+        move = foundMove(gs, found, validMoves)
         if move is not None and found[1] is not None:
             repeating = repeatingMoves(validMoves, candidates)
             if repeating and takesTheDraw(found[1]):
@@ -849,10 +863,9 @@ async def analyzePosition(gs, validMoves, seconds, history=()):
     """Like searchPosition, for the analysis after the game: searched by the hint engine (the full build), which it
     waits for while it loads, so one game's scores all come from the same engine."""
     if validMoves and not gs.playerWantsToPlayAsBlack and await hintEngine.ready(HINT_START_SECONDS):
-        found = await hintEngine.go(moveCodes(gs), seconds, start=gs.startFen)
-        move = gs.findMoveByCode(found[0], validMoves) if found and found[0] else None
-        if move is not None and found[1] is not None:
-            return found[1], move, 0
+        result = await engineSearch(hintEngine, gs, validMoves, seconds)
+        if result is not None:
+            return result
     return await searchPosition(gs, validMoves, seconds, history=history)
 
 
@@ -901,14 +914,18 @@ def hintHash():
     return SMALL_DEVICE_HASH_MB if smallDevice() else HINT_HASH_MB
 
 
+def wasmParts(url, count):
+    """The files `npm run build` split the .wasm of the engine at url into: -part-0.wasm and on."""
+    base = url[:-len('.js')]
+    return ['%s-part-%d.wasm' % (base, i) for i in range(count)]
+
+
 def threadedParts():
-    base = HINT_THREADED_URL[:-len('.js')]
-    return ['%s-part-%d.wasm' % (base, i) for i in range(HINT_THREADED_PARTS)]
+    return wasmParts(HINT_THREADED_URL, HINT_THREADED_PARTS)
 
 
 def singleThreadedParts():
-    base = HINT_WORKER_URL[:-len('.js')]
-    return ['%s-part-%d.wasm' % (base, i) for i in range(HINT_WORKER_PARTS)]
+    return wasmParts(HINT_WORKER_URL, HINT_WORKER_PARTS)
 
 
 def hintEngineParts():

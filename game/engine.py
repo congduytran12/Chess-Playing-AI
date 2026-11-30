@@ -5,6 +5,19 @@
 
 # Responsible for storing all information about current state of chess game, determining valid move, able to undo moves ...
 
+# from a square in every direction: the four orthogonal ones (indexes 0-3), then the four diagonal ones (4-7)
+DIRECTIONS = ((-1, 0), (0, -1), (1, 0), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
+KNIGHT_MOVES = ((-2, -1), (-2, 1), (-1, -2), (-1, 2), (1, -2), (1, 2), (2, -1), (2, 1))
+
+
+def attacksAlong(j, i, kind, enemyColor):
+    """Whether an enemy piece of kind ('R', 'B', 'Q', 'p', 'K'), found i squares away in DIRECTIONS[j] with nothing
+    between, attacks the square: a rook orthogonally, a bishop diagonally, a queen either way, a king or a pawn from
+    one square away (a pawn only from the diagonals in front of it)."""
+    return ((j <= 3 and kind == 'R') or (4 <= j and kind == 'B') or kind == 'Q'
+            or (i == 1 and (kind == 'K' or (kind == 'p' and ((enemyColor == 'w' and 6 <= j <= 7)
+                                                             or (enemyColor == 'b' and 4 <= j <= 5))))))
+
 
 class GameState():
     def __init__(self):
@@ -46,7 +59,6 @@ class GameState():
         self.checkmate = False
         self.stalemate = False
         self.inCheck = False
-        self.score = 0
         self.pins = []
         self.checks = []
         # co-ordinates for square where enpassant is possible
@@ -125,15 +137,11 @@ class GameState():
         # swap player
         self.whiteToMove = not self.whiteToMove
 
-        # update king's location if moved
+        # update king's location if moved (its castling rights go in updateCastleRights)
         if move.pieceMoved == 'wK':
             self.whiteKinglocation = (move.endRow, move.endCol)
-            self.whiteCastleKingside = False
-            self.whiteCastleQueenside = False
         elif move.pieceMoved == 'bK':
             self.blackKinglocation = (move.endRow, move.endCol)
-            self.blackCastleKingside = False
-            self.blackCastleQueenside = False
 
         # pawn promotion
         if move.isPawnPromotion:
@@ -270,10 +278,6 @@ class GameState():
                             moves[i].startRow, moves[i].endCol) == (checkRow, checkCol)
                         if not (moves[i].endRow, moves[i].endCol) in validSquares and not capturesChecker:
                             del moves[i]  # remove the move (by index: remove() would compare it with every move)
-                    '''
-                        till know we will be able to find check and can move piece to block check but we are doing nothing about the pin so it will allow us to moved the pin pieced 
-                        what if we move the king and is in the position of pinned we would still be able to move the pinned piece and let king be in check
-                    '''
             else:  # if double check then king has to move
                 self.getKingMoves(kingRow, kingCol, moves)
         else:  # not in check all checks in moves are fine
@@ -282,35 +286,18 @@ class GameState():
         if len(moves) == 0:
             if self.inCheck:
                 self.checkmate = True
-                # print("checkmate")
             else:
                 self.stalemate = True
-                # print("stalemate")
         else:
             self.checkmate = False
             self.stalemate = False
 
         return moves
 
-    '''
-    # check if the current player is in check
-    def inCheck(self):
-        # after we moved a piece to prevent from check its still out turn to play,
-        # as we changed turn back to us before calling inCheck, to get the king's position to see if king is still under attack
-        if self.whiteToMove:
-            return self.squareUnderAttack(self.whiteKinglocation[0], self.whiteKinglocation[1])
-        else:
-            return self.squareUnderAttack(self.blackKinglocation[0], self.blackKinglocation[1])
-    '''
-
-    # check if enemy can attack your king after you make a move while you were in check
-    # row, col is the position of the king in attack
+    # whether the enemy of allyColor attacks the square row, col (used for the squares a castling king crosses)
     def squareUnderAttack(self, row, col, allyColor):
         enemyColor = 'w' if allyColor == 'b' else 'b'
-        directions = ((-1, 0), (0, -1), (1, 0), (0, 1),
-                      (-1, -1), (-1, 1), (1, -1), (1, 1))
-        for j in range(len(directions)):
-            d = directions[j]
+        for j, d in enumerate(DIRECTIONS):
             for i in range(1, 8):
                 endRow = row + d[0] * i
                 endCol = col + d[1] * i
@@ -319,30 +306,13 @@ class GameState():
                     if endPiece[0] == allyColor:  # no attack from that direction
                         break
                     elif endPiece[0] == enemyColor:
-                        type = endPiece[1]
-                        # Possibilities
-                        # 1) Rook in any orthogonal directions
-                        # 2) Bishop in any diagonal
-                        # 3) Queen in orthogonal or diagonal directions
-                        # 4) Pawn if onw square away in any diagonal
-                        # 5) King in any direction to 1 square (to prevent king move controlled by another king)
-                        '''
-                        For Rook we will check only if directions and up, down, left, right which is in range 0 <= j <=  3 in directions.
-                        Similarty for bishop, in directions we have added the bishop direction in directions (4 to 7).
-                        For pawn if one forward diagonal square in front of king has opponent's pawn
-                        '''
-                        if (0 <= j <= 3 and type == 'R') or (4 <= j <= 7 and type == 'B') or \
-                            (i == 1 and type == 'p' and ((enemyColor == 'w' and 6 <= j <= 7) or (enemyColor == 'b' and 4 <= j <= 5))) or \
-                                (type == 'Q') or (i == 1 and type == 'K'):
+                        if attacksAlong(j, i, endPiece[1], enemyColor):
                             return True
-                        else:  # enemy piece not applying check
-                            break
+                        break  # enemy piece not applying check
                 else:  # off board
                     break
         # knight attacks
-        knightMoves = ((-2, -1), (-2, 1), (-1, -2), (-1, 2),
-                       (1, -2), (1, 2), (2, -1), (2, 1))
-        for m in knightMoves:
+        for m in KNIGHT_MOVES:
             endRow = row + m[0]
             endCol = col + m[1]
             if 0 <= endRow < 8 and 0 <= endCol < 8 and self.board[endRow][endCol] == enemyColor + 'N':
@@ -364,19 +334,20 @@ class GameState():
                     self.moveFunctions[piece](row, col, moves)
         return moves
 
+    # (whether the piece at row, col is pinned to its king, the pin's direction from the king or ()); the pin is taken
+    # out of self.pins unless keep
+    def pinOf(self, row, col, keep=False):
+        for i in range(len(self.pins) - 1, -1, -1):
+            pin = self.pins[i]
+            if pin[0] == row and pin[1] == col:
+                if not keep:
+                    del self.pins[i]
+                return True, (pin[2], pin[3])
+        return False, ()
+
     # Get all the Pawn moves for the Pawn located at row, col and add it to the moves
     def getPawnMoves(self, row, col, moves):
-        '''
-        to move the pawn we will first check if its in check or not
-        '''
-        piecePinned = False
-        pinDirection = ()
-        for i in range(len(self.pins)-1, -1, -1):
-            if self.pins[i][0] == row and self.pins[i][1] == col:
-                piecePinned = True
-                pinDirection = (self.pins[i][2], self.pins[i][3])
-                self.pins.remove(self.pins[i])
-                break
+        piecePinned, pinDirection = self.pinOf(row, col)
 
         if (self.playerWantsToPlayAsBlack == True):
             if self.whiteToMove:
@@ -410,98 +381,44 @@ class GameState():
                 if row == startRow and self.board[row+2*moveAmount][col] == "--":
                     moves.append(
                         Move((row, col), (row+2*moveAmount, col), self.board))
-        # capture
-        if col-1 >= 0:  # there is a col to the left for white
-            # check if there is a black piece to the left of your pawn that you can capture
-            # if piece is not pinned then its fine or if it is pinned along this diagonal (either way) then we can capture left piece
-            if not piecePinned or pinDirection in ((moveAmount, -1), (-moveAmount, 1)):
-                if self.board[row+moveAmount][col-1][0] == enemyColor:
-                    moves.append(
-                        Move((row, col), (row+moveAmount, col-1), self.board))
-                if (row+moveAmount, col-1) == self.enpasantPossible:
-                    attackingPiece = blockingPiece = False
-                    if kingRow == row:
-                        if kingCol < col:  # king is left of the pawn
-                            # between king and pawn
-                            insideRange = range(kingCol + 1, col - 1)
-                            # between pawn and boarder
-                            outsideRange = range(col + 1, 8)
-                        else:  # king is right of the pawn
-                            insideRange = range(kingCol - 1, col, - 1)
-                            outsideRange = range(col - 2, -1, -1)
-                        for i in insideRange:
-                            # other piece blocking check
-                            if self.board[row][i] != "--":
-                                blockingPiece = True
-                        # only the first piece past the pawns matters
-                        for i in outsideRange:
-                            square = self.board[row][i]
-                            if square[0] == enemyColor and (square[1] == "R" or square[1] == "Q"):
-                                attackingPiece = True
-                                break
-                            elif square != "--":
-                                blockingPiece = True
-                                break
-                    if not attackingPiece or blockingPiece:
-                        moves.append(Move((row, col), (row+moveAmount, col-1),
-                                          self.board, isEnpassantMove=True))
-        if col+1 <= 7:  # there is a col to the right for white
-            # check if there is a black piece to the right of your pawn that you can capture
-            # if piece is not pinned then its fine or if it is pinned along this diagonal (either way) then we can capture right piece
-            if not piecePinned or pinDirection in ((moveAmount, 1), (-moveAmount, -1)):
-                if self.board[row+moveAmount][col+1][0] == enemyColor:
-                    moves.append(
-                        Move((row, col), (row+moveAmount, col+1), self.board))
-                if (row+moveAmount, col+1) == self.enpasantPossible:
-                    attackingPiece = blockingPiece = False
-                    if kingRow == row:
-                        if kingCol < col:  # king is left of the pawn
-                            # between king and pawn
-                            insideRange = range(kingCol + 1, col)
-                            # between pawn and boarder
-                            outsideRange = range(col + 2, 8)
-                        else:  # king is right of the pawn
-                            insideRange = range(kingCol - 1, col + 1, - 1)
-                            outsideRange = range(col - 1, -1, -1)
-                        for i in insideRange:
-                            # other piece blocking check
-                            if self.board[row][i] != "--":
-                                blockingPiece = True
-                        # only the first piece past the pawns matters
-                        for i in outsideRange:
-                            square = self.board[row][i]
-                            if square[0] == enemyColor and (square[1] == "R" or square[1] == "Q"):
-                                attackingPiece = True
-                                break
-                            elif square != "--":
-                                blockingPiece = True
-                                break
-                    if not attackingPiece or blockingPiece:
-                        moves.append(Move((row, col), (row+moveAmount, col+1),
-                                          self.board, isEnpassantMove=True))
+        # captures, to the left and then to the right: if the pawn is pinned, only along the pin's diagonal (either way)
+        endRow = row + moveAmount
+        for dc in (-1, 1):
+            endCol = col + dc
+            if not 0 <= endCol <= 7:
+                continue
+            if piecePinned and pinDirection not in ((moveAmount, dc), (-moveAmount, -dc)):
+                continue
+            if self.board[endRow][endCol][0] == enemyColor:
+                moves.append(Move((row, col), (endRow, endCol), self.board))
+            if (endRow, endCol) == self.enpasantPossible and \
+                    not self.enpassantExposesKing(row, col, endCol, kingRow, kingCol, enemyColor):
+                moves.append(Move((row, col), (endRow, endCol), self.board, isEnpassantMove=True))
+
+    # whether taking en passant from row, col onto captureCol takes both pawns off the row between the king and an
+    # enemy rook or queen (a pin checkForPinsAndChecks can't see: two pieces leave the row at once)
+    def enpassantExposesKing(self, row, col, captureCol, kingRow, kingCol, enemyColor):
+        if kingRow != row:
+            return False
+        left, right = min(col, captureCol), max(col, captureCol)  # the two pawns
+        if kingCol < col:  # king is left of the pawns
+            insideRange, outsideRange = range(kingCol + 1, left), range(right + 1, 8)
+        else:  # king is right of the pawns
+            insideRange, outsideRange = range(kingCol - 1, right, -1), range(left - 1, -1, -1)
+        # another piece between the king and the pawns blocks it
+        if any(self.board[row][i] != "--" for i in insideRange):
+            return False
+        # only the first piece past the pawns matters
+        for i in outsideRange:
+            square = self.board[row][i]
+            if square != "--":
+                return square[0] == enemyColor and square[1] in "RQ"
+        return False
 
     # Get all the Rook moves for the Rook located at row, col and add it to the moves
     def getRookMoves(self, row, col, moves):
-        piecePinned = False
-        pinDirection = ()
-        for i in range(len(self.pins)-1, -1, -1):
-            if self.pins[i][0] == row and self.pins[i][1] == col:
-                piecePinned = True
-                pinDirection = (self.pins[i][2], self.pins[i][3])
-                if self.board[row][col][1] != 'Q':
-                    '''
-                    Don't remove queen from pin on rook moves, we can remove the pin in bishop move
-
-                    let we removed pin on rook moves, asssume pinned in forward direction from the king after this while we will call 
-                    getRookMoves again while genetaring queen moves it will lis queen as not pinned (as we had removed the pin from the list) so
-                    we will be able the queen in any direction leaving king in check
-
-                    we can remove the pin in bishop move because while generating queen moves it will generate possible bishop moves where queen can go(go in same direction as pinned if pinned)
-                    and while generating rook moves for queen it will not generate an possible rook move for queen as for condition self.board[row][col][1] != 'Q':
-
-                    '''
-                    self.pins.remove(self.pins[i])
-                break
+        # a queen's pin stays in self.pins for its bishop moves, which come next (getQueenMoves) and remove it
+        piecePinned, pinDirection = self.pinOf(row, col, keep=self.board[row][col][1] == 'Q')
 
         # down #up #right #left (row, col)
         directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -523,11 +440,9 @@ class GameState():
                                 Move((row, col), (endRow, endCol), self.board))
                         # check if piece on next square is opponent
                         elif self.board[endRow][endCol][0] == enemy_color:
-                            # if piece is not pinned then its fine or if it is pinned but from forward direction then we can still move
-                            if not piecePinned or pinDirection == direction:
-                                # then you can at it to the move as you can capture it
-                                moves.append(
-                                    Move((row, col), (endRow, endCol), self.board))
+                            # then you can at it to the move as you can capture it
+                            moves.append(
+                                Move((row, col), (endRow, endCol), self.board))
                             break
                         else:  # if neither then break
                             break
@@ -536,14 +451,7 @@ class GameState():
 
     # Get all the Bishop moves for the Bishop located at row, col and add it to the moves
     def getBishopMoves(self, row, col, moves):
-        piecePinned = False
-        pinDirection = ()
-        for i in range(len(self.pins)-1, -1, -1):
-            if self.pins[i][0] == row and self.pins[i][1] == col:
-                piecePinned = True
-                pinDirection = (self.pins[i][2], self.pins[i][3])
-                self.pins.remove(self.pins[i])
-                break
+        piecePinned, pinDirection = self.pinOf(row, col)
 
         directions = [(1, 1), (-1, -1), (-1, 1), (1, -1)]  # diagonals
         # enemy color is b if whiteToMove or vice versa
@@ -573,32 +481,15 @@ class GameState():
 
     # Get all the Knight moves for the Knight located at row, col and add it to the moves
     def getKnightMoves(self, row, col, moves):
-
-        piecePinned = False
-        for i in range(len(self.pins)-1, -1, -1):
-            if self.pins[i][0] == row and self.pins[i][1] == col:
-                piecePinned = True
-                self.pins.remove(self.pins[i])
-                break
-
-        # List of all possible knight moves
-        AllPossibleKnightMoves = [
-            (-2, -1), (-2, 1), (-1, -2), (-1, 2), (1, -2), (1, 2), (2, -1), (2, 1)]
-
-        for m in AllPossibleKnightMoves:
+        if self.pinOf(row, col)[0]:
+            return  # a pinned knight can't move at all
+        allyColor = 'w' if self.whiteToMove else 'b'
+        for m in KNIGHT_MOVES:
             endRow = row + m[0]  # destination row
             endCol = col + m[1]  # destination col
-
-            if 0 <= endRow <= 7 and 0 <= endCol <= 7:
-                if not piecePinned:
-                    # if white to move and destination either have no piece or have a black piece
-                    if self.whiteToMove and (self.board[endRow][endCol] == '--' or self.board[endRow][endCol][0] == 'b'):
-                        moves.append(
-                            Move((row, col), (endRow, endCol), self.board))
-                    # if black to move and destination either have no piece or have a black piece
-                    elif not self.whiteToMove and (self.board[endRow][endCol] == '--' or self.board[endRow][endCol][0] == 'w'):
-                        moves.append(
-                            Move((row, col), (endRow, endCol), self.board))
+            # the destination is empty or has an enemy piece
+            if 0 <= endRow <= 7 and 0 <= endCol <= 7 and self.board[endRow][endCol][0] != allyColor:
+                moves.append(Move((row, col), (endRow, endCol), self.board))
 
     # Get all the Queen moves for the Queen located at row, col and add it to the moves
     # rook moves first: getRookMoves keeps a queen's pin in self.pins, getBishopMoves removes it,
@@ -609,10 +500,10 @@ class GameState():
 
     # Get all the King moves for the King located at row, col and add it to the moves
     def getKingMoves(self, row, col, moves):
+        allyColor = 'w' if self.whiteToMove else 'b'
         # these for loops denote all possible moves for the king
         for i in range(-1, 2):
             for j in range(-1, 2):
-                allyColor = 'w' if self.whiteToMove else 'b'
                 if i == 0 and j == 0:  # same square
                     continue
                 if 0 <= row + i <= 7 and 0 <= col + j <= 7:
@@ -624,9 +515,8 @@ class GameState():
                         else:
                             self.blackKinglocation = (row + i, col + j)
 
-                        inCheck, pins, checks = self.checkForPinsAndChecks()
                         # if king's move doesn't return in check, append to moves
-                        if not inCheck:
+                        if not self.checkForPinsAndChecks()[0]:
                             moves.append(
                                 Move((row, col), (row + i, col + j), self.board))
                         # move the king back to its original location
@@ -638,8 +528,7 @@ class GameState():
         self.getcastleMoves(row, col, moves, allyColor)
 
     def getcastleMoves(self, row, col, moves, allyColor):
-        inCheck = self.squareUnderAttack(row, col, allyColor)
-        if inCheck:
+        if self.squareUnderAttack(row, col, allyColor):  # no castling out of check
             return
         if (self.whiteToMove and self.whiteCastleKingside) or (not self.whiteToMove and self.blackCastleKingside):
             self.getKingsidecastleMoves(row, col, moves, allyColor)
@@ -671,10 +560,7 @@ class GameState():
             startRow = self.blackKinglocation[0]
             startCol = self.blackKinglocation[1]
         # from king position in all directions, look for pins and checks, keep track of pins
-        directions = ((-1, 0), (0, -1), (1, 0), (0, 1),
-                      (-1, -1), (-1, 1), (1, -1), (1, 1))
-        for j in range(len(directions)):
-            d = directions[j]
+        for j, d in enumerate(DIRECTIONS):
             possiblePin = ()  # reset
             for i in range(1, 8):
                 endRow = startRow + d[0] * i
@@ -689,24 +575,8 @@ class GameState():
                         else:  # after that square if there is another of allied piece, no pins or check is possible
                             break
                     elif endPiece[0] == enemyColor:  # if an enemy piece is found
-                        type = endPiece[1]
-                        # Possibilities
-                        # 1) Rook in any orthogonal directions
-                        # 2) Bishop in any diagonal
-                        # 3) Queen in orthogonal or diagonal directions
-                        # 4) Pawn if onw square away in any diagonal
-                        # 5) King in any direction to 1 square (to prevent king move controlled by another king)
-                        '''
-                        For Rook we will check only if directions and up, down, left, right which is in range 0 <= j <=  3 in directions.
-                        Similarty for bishop, in directions we have added the bishop direction in directions (4 to 7).
-                        For pawn if one forward diagonal square in front of king has opponent's pawn
-                        '''
-                        if (0 <= j <= 3 and type == 'R') or (4 <= j <= 7 and type == 'B') or \
-                            (i == 1 and type == 'p' and ((enemyColor == 'w' and 6 <= j <= 7) or (enemyColor == 'b' and 4 <= j <= 5))) or \
-                                (type == 'Q') or (i == 1 and type == 'K'):
-                            '''
-                            now check if king is pinned or in check
-                            '''
+                        if attacksAlong(j, i, endPiece[1], enemyColor):
+                            # now check if king is pinned or in check
                             if possiblePin == ():  # no ally piece infront of king, so check
                                 inCheck = True
                                 checks.append((endRow, endCol, d[0], d[1]))
@@ -719,9 +589,7 @@ class GameState():
                 else:
                     break  # off board
         # check for knight checks
-        knightMoves = ((-2, -1), (-2, 1), (-1, -2), (-1, 2),
-                       (1, -2), (1, 2), (2, -1), (2, 1))
-        for m in knightMoves:
+        for m in KNIGHT_MOVES:
             endRow = startRow + m[0]
             endCol = startCol + m[1]
             if 0 <= endRow < 8 and 0 <= endCol < 8:
@@ -890,15 +758,6 @@ class Move():
                    "d": 3, "e": 4, "f": 5, "g": 6, "h": 7}
     colsToFiles = {value: key for key, value in filesToCols.items()}
 
-    pieceNotation = {
-        "P": "",
-        "R": "R",
-        "N": "N",
-        "B": "B",
-        "Q": "Q",
-        "K": "K"
-    }
-
     # add an optional parameter to identify, the square for enpassant
     def __init__(self, startSquare, endSquare, board, isEnpassantMove=False, castle=False):
         self.startRow = startSquare[0]
@@ -921,14 +780,6 @@ class Move():
         else:
             self.isPawnPromotion = (self.pieceMoved == "wp" and self.endRow == 0) or (
                 self.pieceMoved == "bp" and self.endRow == 7)
-        '''
-        this is same as 
-
-        self.isPawnPromotion = False
-        if (self.pieceMoved == "wp" and self.endRow == 0) or (self.pieceMoved == "bp" and self.endRow == 7):
-            self.isPawnPromotion = True
-
-        '''
         # en passant
         self.isEnpassantMove = isEnpassantMove
         # piece a promoting pawn becomes ('Q', 'R', 'B' or 'N'), chosen before the move is made
@@ -952,18 +803,8 @@ class Move():
             code += self.promotionChoice.lower()
         return code
 
-    def getChessNotation(self):
-        return self.getPieceNotation(self.pieceMoved, self.startCol) + self.getRankFile(self.endRow, self.endCol)
-
     def getRankFile(self, row, col):
         return self.colsToFiles[col] + self.rowsToRanks[row]
-
-    def getPieceNotation(self, piece, col):
-        if piece == '--':
-            return "?? "
-        if piece[1] == 'p':
-            return self.getRankFile(self.startRow, self.startCol)
-        return self.pieceNotation[piece[1]] + self.colsToFiles[col]
 
     # overriding the str() function
     def __str__(self):

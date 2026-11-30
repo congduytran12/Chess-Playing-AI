@@ -429,12 +429,7 @@ def storeEntry(key, depth, score, bound, moveId):
     transpositionTable[key] = (depth, score, bound, moveId)
 
 
-'''
-Positive score is good for white
-Negative score is good for black
-'''
-
-
+# material plus piece-square tables, in pawns: positive is good for white, negative for black
 def scoreBoard(gs):
     score = 0
     material = 0  # queens, rooks and minor pieces, to tell the endgame apart
@@ -530,19 +525,21 @@ def buildBook():
     return book
 
 
-def detectOpening(gs):
-    """Returns the recognized opening name for the current position, or None."""
-    global _book, _opening_names
+def loadBook():
+    global _book
     if _book is None:
         _book = buildBook()
+    return _book
+
+
+def detectOpening(gs):
+    """Returns the recognized opening name for the current position, or None."""
+    loadBook()
     return _opening_names.get(gs.getPositionKey()) if _opening_names else None
 
 
 def bookMove(gs, validMoves):
-    global _book
-    if _book is None:
-        _book = buildBook()
-    codes = _book.get(gs.getPositionKey())
+    codes = loadBook().get(gs.getPositionKey())
     if not codes:
         return None
     return gs.findMoveByCode(random.choice(codes), validMoves)
