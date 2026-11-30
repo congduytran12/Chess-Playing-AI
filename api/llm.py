@@ -2,7 +2,7 @@
 asked in turn with failover on 429 and other errors, see game/llm.py).
 
 The browser sends the game's analysis (moves, best moves, evaluations, marks, result), never a prompt: the prompt is
-built here, by game/llm.py's own _prompt, from data checked to be chess data. So the endpoint can't be used as a
+built here, by game/llm.py's own prompt_for, from data checked to be chess data. So the endpoint can't be used as a
 general chatbot with the project's key, whatever is posted to it.
 """
 
@@ -39,7 +39,7 @@ MAX_NUMBER = 1000000
 # Explaining single moves is a request each, so the limit is roomier than a game summary alone would need
 LIMIT_REQUESTS = 30
 LIMIT_SECONDS = 600
-# a Premium player (unlimited hints) counts on their own, with room for a hint's explanation and the coach's pick
+# a Premium player (unlimited hints) counts on their own, with room for a hint's explanation and its winning try's
 # on every move of a game played from hints (about two requests every 12 s)
 PREMIUM_LIMIT_REQUESTS = 120
 visits = {}
@@ -67,14 +67,6 @@ def loadCoach():
 coach_module = loadCoach()
 
 
-def _content_text(content):
-    if isinstance(content, list):
-        text = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    else:
-        text = content if isinstance(content, str) else ""
-    return coach_module.clean_text(text) if coach_module is not None else text.strip()
-
-
 def askProvider(provider, prompt, tokens):
     """The text one provider answers with; raises when it can't be reached, errs or answers with nothing."""
     response = requests.post(provider["url"], headers={"Authorization": "Bearer " + provider["key"]},
@@ -85,10 +77,8 @@ def askProvider(provider, prompt, tokens):
     if response.status_code != 200:
         raise ValueError("%s returned status %s" % (provider["name"], response.status_code))
     try:
-        choice = response.json()["choices"][0]
-        text = _content_text(choice["message"].get("content"))
-        if choice.get("finish_reason") == "length" and coach_module is not None:
-            text = coach_module.whole_sentences(text)  # cut off at the token limit: its full sentences only
+        # an answer cut off at the token limit keeps its full sentences only
+        text = coach_module.choice_text(response.json()["choices"][0])
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise ValueError("%s returned an invalid response" % provider["name"])
     if not text:
@@ -138,6 +128,10 @@ def _fen(value):
     return isinstance(value, str) and FEN.match(value) is not None
 
 
+def _history(value):
+    return isinstance(value, list) and len(value) <= MAX_HISTORY and all(_san(m) for m in value)
+
+
 def checkedMove(payload):
     """The fields of a request about one move, or None. Nothing but these fields goes on to the prompt."""
     fen, played, history = payload.get("fen"), payload.get("played"), payload.get("history", [])
@@ -145,7 +139,7 @@ def checkedMove(payload):
     before, after, mark, loss = payload.get("before"), payload.get("after"), payload.get("mark"), payload.get("loss")
     if not (_fen(fen) and _san(played) and _san(best, True) and _san(reply, True)):
         return None
-    if not (isinstance(history, list) and len(history) <= MAX_HISTORY and all(_san(m) for m in history)):
+    if not _history(history):
         return None
     if not (_number(before) and _number(after) and (mark is None or mark in MARKS)
             and (loss is None or _number(loss))):
@@ -172,7 +166,7 @@ def checkedHint(payload):
     score = payload.get("score", 0.0)
     if not (_fen(fen) and _san(best)):
         return None
-    if not (isinstance(history, list) and len(history) <= MAX_HISTORY and all(_san(m) for m in history)):
+    if not _history(history):
         return None
     if not _number(score):
         return None
@@ -188,7 +182,7 @@ def checkedPick(payload):
     score, options = payload.get("score", 0.0), payload.get("options")
     if not (_fen(fen) and _san(best) and _number(score)):
         return None
-    if not (isinstance(history, list) and len(history) <= MAX_HISTORY and all(_san(m) for m in history)):
+    if not _history(history):
         return None
     if not (isinstance(options, list) and 1 <= len(options) <= MAX_OPTIONS):
         return None

@@ -238,7 +238,6 @@ def ask_in_order(found, ask, timeout=20, hedge=None):
         pool.shutdown(wait=False)  # a provider still running when the answer comes just finishes unused
 
 
-
 def enabled():
     return WASM or bool(providers())
 
@@ -251,11 +250,8 @@ def enabled():
 #            mark, loss
 #   mistake  fen (the player to move), opponent (the move before it), played, best, reply, score (the best move's,
 #            for the player), after (the move played, for the player), loss
-KINDS = ("game", "move", "mistake", "hint", "pick")
-LANGUAGES = {"en": "English", "vi": "Vietnamese"}
 HISTORY_PLIES = 10  # the moves before the explained one that the coach is told
-CHECKMATE = 1000  # chessAi.CHECKMATE and MATE_THRESHOLD: this file stands alone (the server loads it by itself)
-MATE_THRESHOLD = 800
+MATE_THRESHOLD = 800  # chessAi.MATE_THRESHOLD: this file stands alone (the server loads it by itself)
 TOKENS = {"game": 400, "move": 220, "mistake": 220, "hint": 140, "pick": 120}  # the answer's limit; Vietnamese needs about twice as many
 
 
@@ -279,6 +275,11 @@ def _language_note(lang):
     return ""
 
 
+def _you_note(lang):
+    """For the prompts that speak to the player: how to address them in Vietnamese ("" for English)."""
+    return " Call the player \"bạn\" throughout, never by the color of their side." if lang == "vi" else ""
+
+
 def _pawns(score):
     """A score in pawns for the model: a number, or a word for a forced mate (the analysis's mate scores are huge)."""
     if abs(score) >= MATE_THRESHOLD:
@@ -300,7 +301,7 @@ def _prompt(move_codes, best_san, evals, marks, result, lang="en"):
             "move_number": ply // 2 + 1,
             "side_that_moved": "White" if ply % 2 == 0 else "Black",
             "mark": mark,
-            "pawns_lost": _lost(loss, *[evals[i] for i in (ply + 1,) if i < len(evals)]),
+            "pawns_lost": _lost(loss, *evals[ply + 1:ply + 2]),
             "played_from_to": _from_to(move_codes[ply]) if ply < len(move_codes) else None,
             "engine_best_move": best,
             # evals[i] is the position before move i: the one after the move is the next
@@ -345,7 +346,7 @@ def _pov_pawns(value, who):
 def _assess(value):
     """Words for a score already from one side's point of view, so the model doesn't judge the number itself."""
     size = abs(value)
-    if abs(value) >= MATE_THRESHOLD:
+    if size >= MATE_THRESHOLD:
         return "a forced mate for this side" if value > 0 else "a forced mate against this side"
     if size < 0.3:
         return "roughly equal"
@@ -451,7 +452,7 @@ def _mistake_prompt(data, lang="en"):
         "and describe the difference in general terms. In two or three sentences, under 60 words, speaking to the "
         "player (\"you\"). Say who is better only in the words of the assessment fields, and give pawns_lost only "
         "when it is a number. " + BOARD_RULE + "Return plain text, no headings or markdown." + _language_note(lang)
-        + (" Call the player \"bạn\" throughout, never by the color of their side." if lang == "vi" else "")
+        + _you_note(lang)
         + "\n\n"
         + json.dumps(_in_language(facts, lang), separators=(",", ":")))
 
@@ -591,7 +592,7 @@ def _hint_prompt(data, lang="en"):
         "or rooks connected unless they show it, say who stands on a file only as everything_on_that_file does, and "
         "do not claim a threat the data does not name. "
         "Return plain text, no headings or markdown." + _language_note(lang)
-        + (" Call the player \"bạn\" throughout, never by the color of their side." if lang == "vi" else "")
+        + _you_note(lang)
         + "\n\n"
         + json.dumps(_in_language(facts, lang), separators=(",", ":")))
 
@@ -624,7 +625,7 @@ def _pick_prompt(data, lang="en"):
         "the best move, speaking to the player (\"you\") and naming the move. Mention only pieces and squares the "
         "facts show, and no threat the facts do not name. If no alternative is better for winning, answer exactly "
         "0: none. Plain text, no markdown." + _language_note(lang)
-        + (" Call the player \"bạn\" throughout, never by the color of their side." if lang == "vi" else "")
+        + _you_note(lang)
         + "\n\n"
         + json.dumps(_in_language(facts, lang), separators=(",", ":")))
 
@@ -714,7 +715,6 @@ def proxy_resting():
 
 def _request_body(analysis):
     """The JSON the proxy is sent: the analysis, and a Premium player's access token when there is one."""
-    token = None
     try:
         token = access_token() if access_token is not None else None
     except Exception:
@@ -751,7 +751,7 @@ async def _request_browser(analysis):
     except (ValueError, TypeError, KeyError) as error:
         raise LLMError("The coaching server returned an invalid response") from error
     if status == 429:  # the proxy's limit: wait as long as it says (a minute when it doesn't say)
-        _proxy_rest_until[0] = time.time() + (retry_after_seconds(reply.get("retry")) or 60)
+        _proxy_rest_until[0] = time.time() + retry_after_seconds(reply.get("retry"))
     if status != 200:
         message = data.get("error") if isinstance(data, dict) else None
         raise LLMError(message or "The coaching server returned an error")

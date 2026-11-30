@@ -1,12 +1,9 @@
-import asyncio
 import sys
 import json
 import time
-import base64
-import urllib.parse
-import sys
 import os
 import re
+import urllib.error
 import urllib.request
 import threading
 from collections import deque
@@ -14,8 +11,7 @@ from collections import deque
 WASM = False
 try:
     import js
-    import pyodide
-    from pyodide.ffi import to_js, create_proxy
+    from pyodide.ffi import create_proxy
     WASM = True
 except:
     if sys.platform == 'emscripten' or 'pyodide' in sys.modules:
@@ -41,7 +37,6 @@ if WASM:
                 body: raw,
             }).then(function(r) {
                 if (r.status === 429) {
-                    r.headers.get("Retry-After");
                     var backoff = 10;
                     try { backoff = Math.max(5, parseFloat(r.headers.get("Retry-After") || "10") || 10); } catch(e) {}
                     window._ntfy_blocked_until = Date.now() + backoff * 1000;
@@ -110,31 +105,21 @@ class NetworkManager:
         self.running = False
         self._sse_cb = None
         self._sse_eb = None
-        self._listener_thread = None  # native background thread
         self._generation = 0  # bumped by set_topic; a listener from an older generation stops
         self._lock = threading.Lock()  # the native listener thread and the game loop share the queue and ids
         self.seen_ids = set()   # Track processed message IDs to avoid duplicates
         self._seen_order = deque()  # the same ids, oldest first, so the oldest are forgotten first
         self.server_time = 0  # latest ntfy server time of any message in the room, our own included
 
-        self.server = "ntfy.sh"
         # the desktop game's relay; CHESS_NTFY_URL points it at another ntfy-compatible server (tools/e2e_online.py
-        # runs two games against one of its own). The browser build always uses ntfy.sh (see JS_HELPERS).
-        self.base_url = os.environ.get('CHESS_NTFY_URL', '').rstrip('/') or "https://" + self.server
-        
+        # runs two games against one of its own). The browser build always uses ntfy.sh (see start_ntfy_sse above).
+        self.base_url = os.environ.get('CHESS_NTFY_URL', '').rstrip('/') or "https://ntfy.sh"
+
         # Diagnostics
         self.msg_count = 0      # Total message events processed
-        self.poll_count = 0     # How many successful polls made
-        self.latency = 0        # Speed in ms
-        self.poll_in_progress = False
-        self.last_since = "2m"  # WASM default: catch last 2min of moves on join
-        self.base_interval = 3.0 # Guerilla Polling Base (v12)
-        self.current_interval = self.base_interval
+        self.last_since = "30m"  # where the stream starts: set_topic sets it, the native listener moves it on
         self.last_status = "IDLE"
         self._send_blocked_until = 0  # epoch seconds: a 429 response backs off until this time
-
-
-
 
     def set_topic(self, topic):
         """
@@ -153,7 +138,6 @@ class NetworkManager:
             self.incoming_messages.clear()
             self.server_time = 0
         self.msg_count = 0
-        self.poll_count = 0
         self.last_since = "30m"  # wide window so late-joining clients catch all moves
         self.last_status = "INITIALIZING"
         print(f"Network: Connecting to room {self.topic}...")
@@ -186,15 +170,12 @@ class NetworkManager:
             self.last_status = "SYNC HEALTHY"
             js.window.start_ntfy_sse(self.topic, self.last_since, self._sse_cb, self._sse_eb)
         else:
-            # Always start a fresh thread; old one will exit because self.running was set to False
-            t = threading.Thread(target=self._listen_loop, name="NtfyListener", daemon=True)
-            self._listener_thread = t
-            t.start()
+            # Always start a fresh thread; the old one exits because the generation changed
+            threading.Thread(target=self._listen_loop, name="NtfyListener", daemon=True).start()
 
     async def send(self, data):
-
         """
-        Sends move data via the tunnel (WASM) or direct (Native).
+        Sends a game message to the room: a fire-and-forget fetch in the browser, a background thread on desktop.
         Respects a 429 backoff: if ntfy returned Too Many Requests, messages are
         silently dropped until the Retry-After window has passed.
         """
@@ -251,7 +232,6 @@ class NetworkManager:
                 req = urllib.request.Request(url, headers={"Accept": "application/x-ndjson"})
                 with urllib.request.urlopen(req, timeout=90) as response:
                     self.last_status = "SYNC HEALTHY"
-                    self.poll_count += 1
                     for raw_line in response:
                         if not self.running or self._generation != generation:
                             break

@@ -148,6 +148,22 @@ def getProfile(userId):
     return profile
 
 
+def checkEmail(email):
+    if not EMAIL_PATTERN.match(email):
+        raise ApiError("That doesn't look like an email address")
+
+
+def checkPassword(password):
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ApiError('Passwords need at least %d characters' % MIN_PASSWORD_LENGTH)
+
+
+# the profiles with this username: ilike ignores case like the unique index does; _ is a wildcard in patterns, so
+# it's escaped
+def profilesNamed(username):
+    return rest('GET', 'profiles', params={'username': 'ilike.' + username.replace('_', '\\_'), 'select': 'id'})
+
+
 def signedIn(session):
     # expires_in: the access token's lifetime in seconds, so the game refreshes it before it runs out
     return {'token': session['access_token'], 'refresh': session['refresh_token'],
@@ -158,14 +174,11 @@ def register(data):
     email = text(data, 'email')
     password = text(data, 'password')
     username = text(data, 'username')
-    if not EMAIL_PATTERN.match(email):
-        raise ApiError("That doesn't look like an email address")
+    checkEmail(email)
     if not USERNAME_PATTERN.match(username):
         raise ApiError('Usernames are 3-20 letters, digits or _')
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise ApiError('Passwords need at least %d characters' % MIN_PASSWORD_LENGTH)
-    # ilike ignores case like the unique index does; _ is a wildcard in patterns, so it's escaped
-    if rest('GET', 'profiles', params={'username': 'ilike.' + username.replace('_', '\\_'), 'select': 'id'}):
+    checkPassword(password)
+    if profilesNamed(username):
         raise ApiError('That username is taken')
     res = supabase('POST', '/auth/v1/signup', json={'email': email, 'password': password, 'data': {'username': username}})
     if res.status_code >= 400:
@@ -192,7 +205,7 @@ def login(data):
 def emailOfUsername(username):
     if not USERNAME_PATTERN.match(username):
         raise ApiError(BAD_LOGIN, 401)
-    rows = rest('GET', 'profiles', params={'username': 'ilike.' + username.replace('_', '\\_'), 'select': 'id'})
+    rows = profilesNamed(username)
     if not rows:
         raise ApiError(BAD_LOGIN, 401)
     res = supabase('GET', '/auth/v1/admin/users/' + rows[0]['id'])  # needs the service role key
@@ -218,8 +231,7 @@ def refresh(data):
 # redirect_to is where the link leads (the game's site; it must be in the project's redirect URL allow-list)
 def recover(data):
     email = text(data, 'email')
-    if not EMAIL_PATTERN.match(email):
-        raise ApiError("That doesn't look like an email address")
+    checkEmail(email)
     params = {}
     redirect = data.get('redirect_to')
     if isinstance(redirect, str) and re.match(r'^https?://[^\s]{1,300}$', redirect):
@@ -240,8 +252,7 @@ def setPassword(data):
     password = text(data, 'password')
     if not token:
         raise ApiError(RESET_LINK_EXPIRED, 401)
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise ApiError('Passwords need at least %d characters' % MIN_PASSWORD_LENGTH)
+    checkPassword(password)
     res = supabase('PUT', '/auth/v1/user', token=token, json={'password': password})
     if res.status_code in (401, 403):
         raise ApiError(RESET_LINK_EXPIRED, 401)
