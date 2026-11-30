@@ -274,12 +274,13 @@ def say(**data):
 async def player(role, folder, games):
     import pygame as p
     import main
+    import config, sidepanel, uikit  # noqa: E401  (main imports them first)
     from engine import GameState
     from account import account
     main.GAME_VIEW = view = {}
-    main.CLOCK_OPTIONS.append(("0+0", (5, 0)))  # five seconds each, for the last game
+    config.CLOCK_OPTIONS.append(("0+0", (5, 0)))  # five seconds each, for the last game
     name, email = ACCOUNTS[role]
-    SQ = main.SQ_SIZE
+    SQ = uikit.SQ_SIZE
 
     async def wait(label, condition, seconds=60):
         deadline = time.time() + seconds
@@ -314,26 +315,26 @@ async def player(role, folder, games):
         await wait('our move %s to show' % code, lambda: len(view['moves']) > ply and view['moves'][ply] == code, 15)
 
     def layout():
-        return main.panelLayout(2, view['online'])
+        return sidepanel.panelLayout(2, view['online'])
 
     async def accept():
-        await click(main.promptRects()[1].center, 0.4)
+        await click(sidepanel.promptRects()[1].center, 0.4)
 
     async def setUp():
         await account.register(email, PASSWORD, name)
         await wait('the game to start', lambda: 'frames' in view, 30)
-        mode = main.panelLayout(0, False)['mode']
+        mode = sidepanel.panelLayout(0, False)['mode']
         await click(mode.center)
-        await click(main.dropdownOptionRects(mode, len(main.MODE_OPTIONS))[2].center, 0.5)
+        await click(sidepanel.dropdownOptionRects(mode, len(config.MODE_OPTIONS))[2].center, 0.5)
 
     async def openRoom(number, clock=False):
         roomFile = os.path.join(folder, 'room%d.txt' % number)
-        setup = main.panelLayout(2, False, number > 1)  # after the first room there is a Rejoin button too
+        setup = sidepanel.panelLayout(2, False, number > 1)  # after the first room there is a Rejoin button too
         if role == 'host':
             if clock:
                 rect = setup['clock']
                 await click(rect.center)
-                await click(main.dropdownOptionRects(rect, len(main.CLOCK_OPTIONS))[-1].center, 0.4)
+                await click(sidepanel.dropdownOptionRects(rect, len(config.CLOCK_OPTIONS))[-1].center, 0.4)
             await click(setup['host'].center, 0.5)
             await wait('the room', lambda: view['online'] and view['room'], 15)
             with open(roomFile, 'w') as f:
@@ -432,7 +433,7 @@ async def player(role, folder, games):
             await asyncio.sleep(1.0 if role == 'guest' else 0.2)
             await openRoom(2, clock=True)
         elif role == 'host':
-            card = main.resultCardLayout(view['result'][0], ['rematch', 'new'])[2]
+            card = sidepanel.resultCardLayout(view['result'][0], ['rematch', 'new'])[2]
             await click(card[via].center, 0.5)
 
     try:

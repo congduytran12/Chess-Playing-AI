@@ -19,10 +19,12 @@ class LanguageTest(unittest.TestCase):
         os.chdir(support.GAME)  # the fonts and sounds are found by their relative paths
         import main as game
         main = game
-        main.applyLanguage('vi')
+        global config, coaching, uikit, sidepanel, settingswindow, accountwindow, helpwindow
+        import config, coaching, uikit, sidepanel, settingswindow, accountwindow, helpwindow  # noqa: E401  (main imports them first)
+        uikit.applyLanguage('vi')
 
     def tearDown(self):
-        main.applyLanguage('en')
+        uikit.applyLanguage('en')
         os.chdir(self.folder)
 
     def test_english_is_left_as_it_is(self):
@@ -46,9 +48,9 @@ class LanguageTest(unittest.TestCase):
         self.assertEqual(tr("Looking back: after 3.Nf3 e5  -  tap the board to return"),
                          "Đang xem lại: sau 3.Nf3 e5  -  chạm vào bàn cờ để quay lại", "a template in a template")
         self.assertEqual(tr("Nf3"), "Nf3", "no translation: as it is")
-        self.assertEqual(main.analysisSummary({0: ("??", 3.2), 3: ("?!", 0.9)}),
+        self.assertEqual(sidepanel.analysisSummary({0: ("??", 3.2), 3: ("?!", 0.9)}),
                          "Trắng: 1 sai lầm nặng · Đen: 1 nước kém chính xác")
-        self.assertEqual(main.analysisSummary({1: ("?", 2.0)}, compact=True), "Trắng không có · Đen 1?")
+        self.assertEqual(sidepanel.analysisSummary({1: ("?", 2.0)}, compact=True), "Trắng không có · Đen 1?")
         self.assertEqual(tr(tr("Rematch")), tr("Rematch"), "a translation isn't translated again")
         self.assertEqual(tr("04:59"), "04:59")
 
@@ -70,65 +72,65 @@ class LanguageTest(unittest.TestCase):
         # a font's metrics answer for a letter it can't draw too: what counts is that something is drawn
         text = "".join(lang_vi.EXACT.values()) + "".join(lang_vi.TEMPLATES.values())
         letters = sorted({ch for ch in text if not ch.isspace() and ch not in '{}0123456789'})
-        for label, font in (("regular", main.get_font(20, False)), ("bold", main.get_font(20, True)),
-                            ("buttons", main.get_font(20, True, True))):
+        for label, font in (("regular", uikit.get_font(20, False)), ("bold", uikit.get_font(20, True)),
+                            ("buttons", uikit.get_font(20, True, True))):
             blank = [ch for ch in letters if font.render(ch, True, (255, 255, 255)).get_bounding_rect().width == 0]
             self.assertEqual(blank, [], "letters the %s font can't draw" % label)
 
     def test_the_buttons_font_depends_on_the_language(self):
         i18n.setLanguage('en')
-        main.FONT_CACHE.clear()
-        english = main.get_font(24, True, True).size("Resign")[0]
-        main.applyLanguage('vi')
-        self.assertNotIn((24, False, True), main.FONT_CACHE, "the fonts are made again")
-        vietnamese = main.get_font(24, True, True).size("Resign")  # Xin thua
+        uikit.FONT_CACHE.clear()
+        english = uikit.get_font(24, True, True).size("Resign")[0]
+        uikit.applyLanguage('vi')
+        self.assertNotIn((24, False, True), uikit.FONT_CACHE, "the fonts are made again")
+        vietnamese = uikit.get_font(24, True, True).size("Resign")  # Xin thua
         self.assertGreater(vietnamese[0], english * 0.6, "about as big as the English font")
         self.assertLess(vietnamese[0], english * 2)
-        main.applyLanguage('en')
+        uikit.applyLanguage('en')
 
     def test_the_texts_of_the_game_are_translated(self):
-        texts = set(main.MODE_OPTIONS) | set(main.LEVEL_OPTIONS) | set(main.SIDE_OPTIONS) | set(main.QUICK_CHAT)
-        texts |= set(main.TOOLTIPS.values()) | set(main.SETTING_LABELS.values()) | set(main.SETTING_TIPS.values())
-        texts |= set(main.RESULT_BUTTONS.values()) | {label for _, label in main.MENU_ITEMS}
-        texts |= set(main.ACCOUNT_TITLES.values()) | set(main.ACCOUNT_INTROS.values()) | set(main.ACCOUNT_SUBMITS.values())
-        texts |= set(main.ACCOUNT_SWITCHES.values()) | set(main.ACCOUNT_BUTTONS.values())
-        texts |= {label for choices in main.SETTING_CHOICES.values() for _, label in choices
+        texts = set(config.MODE_OPTIONS) | set(config.LEVEL_OPTIONS) | set(config.SIDE_OPTIONS) | set(config.QUICK_CHAT)
+        texts |= set(sidepanel.TOOLTIPS.values()) | set(settingswindow.SETTING_LABELS.values()) | set(settingswindow.SETTING_TIPS.values())
+        texts |= set(sidepanel.RESULT_BUTTONS.values()) | {label for _, label in sidepanel.MENU_ITEMS}
+        texts |= set(accountwindow.ACCOUNT_TITLES.values()) | set(accountwindow.ACCOUNT_INTROS.values()) | set(accountwindow.ACCOUNT_SUBMITS.values())
+        texts |= set(accountwindow.ACCOUNT_SWITCHES.values()) | set(accountwindow.ACCOUNT_BUTTONS.values())
+        texts |= {label for choices in settingswindow.SETTING_CHOICES.values() for _, label in choices
                   if choices is not i18n.LANGUAGES}
-        for title, items in main.HELP_PAGES:
+        for title, items in helpwindow.HELP_PAGES:
             texts.add(title)
             for item in items:
                 texts |= {part for part in item[1:3] if isinstance(part, str)}
-        texts -= {"Email", main.LANGUAGE_MENU_LABEL}  # the same word; and the one in both languages
+        texts -= {"Email", sidepanel.LANGUAGE_MENU_LABEL}  # the same word; and the one in both languages
         missing = sorted(text for text in texts if '%' not in text and i18n.tr(text) == text)
         self.assertEqual(missing, [], "texts with no Vietnamese")
 
     def test_touch_screens_are_told_to_tap(self):
-        self.assertEqual(main.touchWording("Click one of your pieces, then click a square. Clicking twice clicks."),
+        self.assertEqual(uikit.touchWording("Click one of your pieces, then click a square. Clicking twice clicks."),
                          "Tap one of your pieces, then tap a square. Tapping twice taps.")
-        self.assertEqual(main.touchWording("nhấp vào quân. Nhấp"), "chạm vào quân. Chạm")
-        self.assertEqual(main.touchWording("Right-click or Esc"), "Right-tap or Esc")  # not on a phone's help page
-        font = main.get_font(17, False)
-        self.assertEqual(main.wrapText("Click here", font, 500, touch=True), ["Tap here"])
-        self.assertEqual(main.wrapText("Click here", font, 500), ["Click here"])
+        self.assertEqual(uikit.touchWording("nhấp vào quân. Nhấp"), "chạm vào quân. Chạm")
+        self.assertEqual(uikit.touchWording("Right-click or Esc"), "Right-tap or Esc")  # not on a phone's help page
+        font = uikit.get_font(17, False)
+        self.assertEqual(uikit.wrapText("Click here", font, 500, touch=True), ["Tap here"])
+        self.assertEqual(uikit.wrapText("Click here", font, 500), ["Click here"])
 
     def test_the_account_lists_are_translated_part_by_part(self):
         i18n.setLanguage('vi')
         try:
-            self.assertEqual(i18n.tr(main.countGames(3)), "3 ván")
-            self.assertEqual(i18n.tr(main.countGames(1)), "1 ván")
+            self.assertEqual(i18n.tr(accountwindow.countGames(3)), "3 ván")
+            self.assertEqual(i18n.tr(accountwindow.countGames(1)), "1 ván")
             for row, shown in (({'result': '1-0', 'color': 'w'}, "Thắng"), ({'result': '1-0', 'color': 'b'}, "Thua"),
                                ({'result': '1/2-1/2'}, "Hòa")):
-                self.assertEqual(i18n.tr(main.gameRowResult(row)), shown)
+                self.assertEqual(i18n.tr(accountwindow.gameRowResult(row)), shown)
         finally:
             i18n.setLanguage('en')
 
     def test_a_long_account_name_does_not_shrink_the_other_labels(self):
-        rows = main.panelRows(0, False, False, False, False, False)
-        rects = main.panelLayout(0, False, False, False, False, False)
+        rows = sidepanel.panelRows(0, False, False, False, False, False)
+        rects = sidepanel.panelLayout(0, False, False, False, False, False)
         labels = {'undo': "Undo", 'restart': "Restart", 'account': "Sign in", 'menu': ""}
-        normal = main.evenLabelSizes(rows, rects, labels)
+        normal = sidepanel.evenLabelSizes(rows, rects, labels)
         labels['account'] = "VeryLongName"
-        long = main.evenLabelSizes(rows, rects, labels)
+        long = sidepanel.evenLabelSizes(rows, rects, labels)
         self.assertEqual((long['undo'], long['restart']), (normal['undo'], normal['restart']))
         self.assertLessEqual(long['account'], long['undo'])
 
@@ -141,10 +143,10 @@ class LanguageTest(unittest.TestCase):
 
     def test_the_coach_texts_are_translated(self):
         for text in ("Explain", "The coach is thinking...", "Pick a move first", "Try the puzzle first",
-                     "Coach unavailable", "Coach unavailable: no answer", main.TOOLTIPS['explain'],
-                     main.tooltipText('explain', puzzle=True)):
+                     "Coach unavailable", "Coach unavailable: no answer", sidepanel.TOOLTIPS['explain'],
+                     sidepanel.tooltipText('explain', puzzle=True)):
             self.assertNotEqual(i18n.tr(text), text, text)
-        self.assertEqual(i18n.tr(main.coachErrorText(RuntimeError("Too many requests"))),
+        self.assertEqual(i18n.tr(coaching.coachErrorText(RuntimeError("Too many requests"))),
                          "Huấn luyện viên không khả dụng: Too many requests")
 
     def test_the_coach_buttons_fit_their_rows_in_both_languages(self):
@@ -152,44 +154,44 @@ class LanguageTest(unittest.TestCase):
         saved, main.llm.enabled = main.llm.enabled, lambda: True
         try:
             for kind in ('landscape', 'portrait'):
-                main.setLayout(kind, 1000 if kind == 'portrait' else None)
+                uikit.setLayout(kind, 1000 if kind == 'portrait' else None)
                 for language in ('en', 'vi'):
-                    main.applyLanguage(language)
-                    for args in ((1, False, False, True, True), (main.MISTAKES_MODE, False)):
-                        rows, rects = main.panelRows(*args), main.panelLayout(*args)
+                    uikit.applyLanguage(language)
+                    for args in ((1, False, False, True, True), (config.MISTAKES_MODE, False)):
+                        rows, rects = sidepanel.panelRows(*args), sidepanel.panelLayout(*args)
                         labels = {name: i18n.tr(text) for name, text in (
                             ('explain', "Explain"), ('practice', "Practice (3)"), ('skip', "Next puzzle"),
                             ('hint', "Show move"))}
-                        sizes = main.evenLabelSizes(rows, rects, labels)
+                        sizes = sidepanel.evenLabelSizes(rows, rects, labels)
                         for name in ('explain', 'practice', 'skip', 'hint'):
                             if name in rects:
-                                width = main.get_font(sizes[name], True, True).size(labels[name])[0]
-                                self.assertLessEqual(width, main.buttonTextWidth(rects[name]),
+                                width = uikit.get_font(sizes[name], True, True).size(labels[name])[0]
+                                self.assertLessEqual(width, sidepanel.buttonTextWidth(rects[name]),
                                                      "%s: %s in %s" % (kind, name, language))
         finally:
             main.llm.enabled = saved
-            main.setLayout('landscape')
-            main.applyLanguage('vi')
+            uikit.setLayout('landscape')
+            uikit.applyLanguage('vi')
 
     def test_the_help_pages_fit_in_vietnamese(self):
-        box, buttonsTop = main.ACCOUNT_BOX, main.helpLayout()['prev'].y
+        box, buttonsTop = accountwindow.ACCOUNT_BOX, helpwindow.helpLayout()['prev'].y
         x, width = box.x + 40, box.width - 80
-        font = main.get_font(17, False)
-        for page, (title, items) in enumerate(main.HELP_PAGES):
-            layout = main.helpPageLayout(page)
+        font = uikit.get_font(17, False)
+        for page, (title, items) in enumerate(helpwindow.HELP_PAGES):
+            layout = helpwindow.helpPageLayout(page)
             self.assertLessEqual(layout[-1]['bottom'], buttonsTop - 6, "page %d (%s) is too long" % (page, title))
             for item, placed in zip(items, layout):
-                right = placed['diagram'].x - main.HELP_DIAGRAM_GAP if placed['diagram'] else x + width
+                right = placed['diagram'].x - helpwindow.HELP_DIAGRAM_GAP if placed['diagram'] else x + width
                 for line in placed['lines']:
                     self.assertLessEqual(placed['textX'] + font.size(line)[0], right, item[1])
-                self.assertLessEqual(placed['textX'] + main.get_font(19, True).size(item[1])[0], right, item[1])
+                self.assertLessEqual(placed['textX'] + uikit.get_font(19, True).size(item[1])[0], right, item[1])
 
     def test_the_languages_names_draw_in_every_language(self):
         # a button names a language in its own letters, in whichever language the game is showing
         for language in ('en', 'vi'):
-            main.applyLanguage(language)
+            uikit.applyLanguage(language)
             for _, name in i18n.LANGUAGES:
-                for font in (main.get_font(24, True, True), main.get_font(24, True)):
+                for font in (uikit.get_font(24, True, True), uikit.get_font(24, True)):
                     blank = [ch for ch in name if not ch.isspace()
                              and font.render(ch, True, (255, 255, 255)).get_bounding_rect().width == 0]
                     self.assertEqual(blank, [], "%s in %s" % (name, language))
