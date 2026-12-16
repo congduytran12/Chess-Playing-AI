@@ -2,8 +2,6 @@
 
 A chess game written in Python with Pygame. You can play against the computer (Stockfish), against a friend on the same screen, or online with a room code. It runs on the desktop and in the browser (Python compiled to WebAssembly with pygbag).
 
-![Untitled video - Made with Clipchamp](https://github.com/anuragjain-git/chess/assets/98457054/bfdea7e5-502b-4852-a2c9-115ea32e45da)
-
 ## Features
 
 ### Game modes
@@ -93,15 +91,15 @@ In chess, the en passant rule allows a pawn to capture an opponent's pawn that h
 
 1. **Initial Position:**
 
-   <img src="https://github.com/anuragjain-git/chess/assets/98457054/1b92957b-1126-4771-8ffb-e3fe7a77b4ca" alt="Chessboard" width="400"/>
+   <img src="docs/screenshots/en-passant-1-initial.png" alt="White pawn on e5, Black pawn on d7" width="400"/>
 
 2. **Opponent's Move:**
 
-   <img src="https://github.com/anuragjain-git/chess/assets/98457054/bba26e9f-86b2-421b-99b0-a0e7c73a49d9" alt="Chessboard" width="400"/>
+   <img src="docs/screenshots/en-passant-2-opponent-move.png" alt="Black plays d7-d5 beside the white pawn" width="400"/>
 
 3. **En Passant Capture:**
 
-   <img src="https://github.com/anuragjain-git/chess/assets/98457054/d77b5e0c-cd11-41e2-86d1-687267586c63" alt="Chessboard" width="400"/>
+   <img src="docs/screenshots/en-passant-3-capture.png" alt="White captures en passant, exd6" width="400"/>
 
 ## Pawn Promotion
 
@@ -109,11 +107,11 @@ In chess, pawn promotion occurs when a pawn reaches the eighth rank. The pawn ca
 
 1. **Reach the Eighth Rank**:
 
-   <img src="https://github.com/anuragjain-git/chess/assets/98457054/9d33967c-6d19-478c-bb23-8737e4325510" alt="Chessboard" width="400"/>
+   <img src="docs/screenshots/promotion-1-reach-eighth-rank.png" alt="White pawn on a7, one step from promotion" width="400"/>
 
 2. **Select the Promotion Piece**:
 
-   <img src="https://github.com/anuragjain-git/chess/assets/98457054/42fc5e0e-f782-4d55-a454-37c13dd39ffa" alt="Chessboard" width="400"/>
+   <img src="docs/screenshots/promotion-2-choose-piece.png" alt="Promotion popup after axb8" width="400"/>
 
 ## Installation & How to Play
 
