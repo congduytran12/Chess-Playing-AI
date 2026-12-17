@@ -18,7 +18,7 @@ except ImportError:
 TEST_HINT_SECONDS = 0.5  # how long a hint searches in these tests (runGame), well inside the scripts' waits
 
 
-def testHintSeconds(seconds):
+def shortHintSeconds(seconds):
     """A hint time of stockfish.hintSeconds scaled for runGame, at most TEST_HINT_SECONDS."""
     import stockfish
     return round(seconds * TEST_HINT_SECONDS / stockfish.HINT_MAX_SECONDS, 3)
@@ -1186,7 +1186,7 @@ class GameLoopTest(unittest.TestCase):
         if thinkMs is not None:
             config.AI_MIN_THINK_MS = thinkMs
         config.HINT_SECONDS = TEST_HINT_SECONDS
-        stockfish.hintSeconds = lambda gs, moves: testHintSeconds(realHintSeconds(gs, moves))
+        stockfish.hintSeconds = lambda gs, moves: shortHintSeconds(realHintSeconds(gs, moves))
         try:
             asyncio.run(run())
         finally:
@@ -5255,7 +5255,7 @@ class GameLoopTest(unittest.TestCase):
             self.assertEqual(seen['hint'][0], 'e2e4', case)
             self.assertEqual(seen['moved'], (None, None), case)
             self.assertEqual(seen['hint'][2], (card, "e4"), case)
-            self.assertEqual(timed, [testHintSeconds(stockfish.HINT_OPENING_SECONDS)],
+            self.assertEqual(timed, [shortHintSeconds(stockfish.HINT_OPENING_SECONDS)],
                              "the hint's time follows the position")
             shown = tryFound and score < 1
             self.assertEqual(seen['hint'][1], 'g1f3' if shown else None, case)
