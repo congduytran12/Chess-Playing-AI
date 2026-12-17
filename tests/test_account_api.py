@@ -119,6 +119,25 @@ class AccountApiTest(unittest.TestCase):
         for name, value in self.patched.items():
             setattr(api, name, value)
 
+    def test_only_the_games_own_pages_may_call_from_a_browser(self):
+        client = api.app.test_client()
+        site = 'https://chess-playing-ai.vercel.app'
+        for origin in (site, 'http://localhost:8000', 'http://127.0.0.1:5000'):
+            preflight = client.open('/api/account', method='OPTIONS', headers={'Origin': origin})
+            self.assertEqual(preflight.status_code, 204)
+            self.assertEqual(preflight.headers['Access-Control-Allow-Origin'], origin)
+            self.assertIn('POST', preflight.headers['Access-Control-Allow-Methods'])
+            answer = client.post('/api/account', json={'action': 'nothing'}, headers={'Origin': origin})
+            self.assertIn(answer.status_code, (400, 503))  # an unknown action, or accounts not set up here
+            self.assertEqual(answer.headers['Access-Control-Allow-Origin'], origin)
+            self.assertEqual(answer.headers['Cache-Control'], 'no-store')
+        for origin in ('https://evil.example', 'http://localhost.evil.example', 'null', '*', site + '.evil.example'):
+            for answer in (client.open('/api/account', method='OPTIONS', headers={'Origin': origin}),
+                           client.post('/api/account', json={'action': 'nothing'}, headers={'Origin': origin})):
+                self.assertNotIn('Access-Control-Allow-Origin', answer.headers, origin)
+                self.assertEqual(answer.headers['Vary'], 'Origin')
+        self.assertNotIn('Access-Control-Allow-Origin', client.post('/api/account', json={'action': 'x'}).headers)
+
     def report(self, user, result, **changes):
         self.user = user
         data = {'white_id': 'W', 'black_id': 'B', 'game_id': 'g1', 'moves': 'e2e4 e7e5 g1f3 b8c6', 'result': result}

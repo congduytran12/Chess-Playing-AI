@@ -65,6 +65,7 @@ class ProxyTests(unittest.TestCase):
         self.client = self.proxy.app.test_client()
         self.upstream = FakeUpstream(200, reply('  Nice game.  '))
         self.patches = [mock.patch.object(self.proxy.requests, 'post', self.upstream.post),
+                        mock.patch.object(self.proxy, 'storedHit', lambda bucket, limit, now: None),  # counts in memory
                         mock.patch.dict(os.environ, {'GROQ_API_KEY': 'key', 'OPENROUTER_API_KEY': '',
                                                      'GEMINI_API_KEY': '', 'CLOUDFLARE_API_TOKEN': ''})]
         for patch in self.patches:
@@ -149,11 +150,35 @@ class ProxyTests(unittest.TestCase):
         for field, value in (('best', 'e5\n'), ('fen', hint['fen'] + '\n'), ('history', ['e4\n'])):
             self.assertEqual(self.post(dict(hint, **{field: value})).status_code, 400, field)
 
+    SITE = 'https://chess-playing-ai.vercel.app'
+
     def test_the_preflight_names_the_method_and_header(self):
-        reply = self.client.open('/api/llm', method='OPTIONS')
+        reply = self.client.open('/api/llm', method='OPTIONS', headers={'Origin': self.SITE})
         self.assertEqual(reply.status_code, 204)
+        self.assertEqual(reply.headers['Access-Control-Allow-Origin'], self.SITE)
         self.assertIn('POST', reply.headers['Access-Control-Allow-Methods'])
         self.assertIn('Content-Type', reply.headers['Access-Control-Allow-Headers'])
+
+    def test_only_the_games_own_pages_may_call_from_a_browser(self):
+        for origin in (self.SITE, 'http://localhost:8000', 'http://127.0.0.1', 'http://localhost'):
+            for reply in (self.client.open('/api/llm', method='OPTIONS', headers={'Origin': origin}),
+                          self.post(ANALYSIS, headers={'Origin': origin})):
+                self.assertEqual(reply.headers['Access-Control-Allow-Origin'], origin, origin)
+                self.assertEqual(reply.headers['Vary'], 'Origin')
+        for origin in ('https://evil.example', 'http://localhost.evil.example', 'http://localhost:80/x',
+                       'https://chess-playing-ai.vercel.app.evil.example', 'null', '*', ''):
+            for reply in (self.client.open('/api/llm', method='OPTIONS', headers={'Origin': origin}),
+                          self.post(ANALYSIS, headers={'Origin': origin})):
+                self.assertNotIn('Access-Control-Allow-Origin', reply.headers, origin)
+                self.assertEqual(reply.headers['Vary'], 'Origin')
+        self.assertNotIn('Access-Control-Allow-Origin', self.post(ANALYSIS).headers, 'no Origin: a same-site or desktop call')
+
+    def test_the_allowed_origins_can_be_set_for_a_custom_domain(self):
+        with mock.patch.dict(os.environ, {'ALLOWED_ORIGINS': 'https://chess.example/, https://b.example'}):
+            proxy = loadProxy()
+        self.assertEqual(proxy.corsHeaders('https://chess.example')['Access-Control-Allow-Origin'], 'https://chess.example')
+        self.assertIn('Access-Control-Allow-Origin', proxy.corsHeaders('https://b.example'))
+        self.assertNotIn('Access-Control-Allow-Origin', proxy.corsHeaders(self.SITE))
 
     def test_answers_lose_the_characters_a_font_may_lack(self):
         self.assertEqual(llm.clean_text('  e‑pawn … White’s idea '), "e-pawn ... White's idea")
@@ -465,6 +490,30 @@ class ProxyTests(unittest.TestCase):
             llm._proxy_rest_until[0] = 0.0
         self.assertEqual(llm.proxy_resting(), 0)
 
+    def test_the_shared_counters_decide_when_they_answer(self):
+        asked = []
+
+        def stored(bucket, limit, now):
+            asked.append((bucket, limit))
+            return answers.pop(0)
+        answers = [0, 0, 37, 0]
+        with mock.patch.object(self.proxy, 'storedHit', stored):
+            codes = [self.post(ANALYSIS, headers={'X-Forwarded-For': '1.1.1.1'}) for _ in range(3)]
+            self.assertEqual([c.status_code for c in codes], [200, 200, 429])
+            self.assertEqual(codes[2].headers['Retry-After'], '37')
+            self.assertEqual(self.post(ANALYSIS, headers={'X-Forwarded-For': '1.1.1.1'}).status_code, 200)
+        self.assertEqual(self.proxy.visits, {}, 'nothing is counted in memory while the shared counters answer')
+        self.assertEqual({limit for _, limit in asked}, {self.proxy.LIMIT_REQUESTS})
+        self.assertEqual(len({bucket for bucket, _ in asked}), 1)
+        self.assertNotIn('1.1.1.1', asked[0][0], "the visitor's address isn't stored as it is")
+
+    def test_a_player_and_a_visitor_never_share_a_bucket(self):
+        buckets = []
+        with mock.patch.object(self.proxy, 'storedHit', lambda bucket, limit, now: buckets.append(bucket) or 0):
+            self.proxy.limited('ip', 'abc', 1.0, 5)
+            self.proxy.limited('premium', 'abc', 1.0, 5)
+        self.assertEqual(len(set(buckets)), 2)
+
     def test_invalid_requests_do_not_count_against_the_limit(self):
         for _ in range(self.proxy.LIMIT_REQUESTS + 5):
             self.post({'prompt': 'x'})
@@ -581,6 +630,68 @@ class ProxyTests(unittest.TestCase):
             self.assertEqual(self.post(ANALYSIS).status_code, 503)
         self.assertEqual(self.client.get('/api/llm').status_code, 405)
         self.assertEqual(self.client.options('/api/llm').status_code, 204)
+
+
+class SharedCounterTests(unittest.TestCase):
+    """api/llm.py's storedHit against a stand-in for Supabase's rate_limit_hit."""
+    ENV = {'SUPABASE_URL': 'https://db.example/', 'SUPABASE_SERVICE_ROLE_KEY': 'service'}
+
+    def setUp(self):
+        self.proxy = loadProxy()
+        self.calls = []
+        self.answer = FakeUpstream(200, 0)
+        self.error = None
+
+        def post(url, headers=None, json=None, timeout=None):
+            self.calls.append((url, headers, json, timeout))
+            if self.error:
+                raise self.error
+            return self.answer
+        self.patches = [mock.patch.object(self.proxy.requests, 'post', post), mock.patch.dict(os.environ, self.ENV)]
+        for patch in self.patches:
+            patch.start()
+
+    def tearDown(self):
+        for patch in self.patches:
+            patch.stop()
+
+    def test_asks_the_database_function_with_the_service_key(self):
+        self.assertEqual(self.proxy.storedHit('b', 30, 100.0), 0)
+        url, headers, body, timeout = self.calls[0]
+        self.assertEqual(url, 'https://db.example/rest/v1/rpc/rate_limit_hit')
+        self.assertEqual(headers['Authorization'], 'Bearer service')
+        self.assertEqual(body, {'p_bucket': 'b', 'p_window_seconds': self.proxy.LIMIT_SECONDS, 'p_limit': 30})
+        self.assertLessEqual(timeout, 5)
+        self.answer.body = 41
+        self.assertEqual(self.proxy.storedHit('b', 30, 100.0), 41)
+
+    def test_any_other_answer_means_count_in_memory_and_rest_a_minute(self):
+        for status, body in ((404, {'code': 'PGRST202'}), (200, None), (200, 'x'), (200, True), (200, -1),
+                             (200, 10 ** 9), (200, 1.5), (500, 0)):
+            self.proxy.storeDownUntil[0] = 0.0
+            self.answer.status_code, self.answer.body = status, body
+            self.assertIsNone(self.proxy.storedHit('b', 30, 100.0), (status, body))
+            self.assertEqual(self.proxy.storeDownUntil[0], 100.0 + self.proxy.STORE_PAUSE)
+        self.proxy.storeDownUntil[0] = 0.0
+        self.error = self.proxy.requests.exceptions.ConnectionError('down')
+        self.assertIsNone(self.proxy.storedHit('b', 30, 100.0))
+        del self.calls[:]
+        self.error = None
+        self.answer.status_code, self.answer.body = 200, 0
+        self.assertIsNone(self.proxy.storedHit('b', 30, 120.0), 'rests: not even asked')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.proxy.storedHit('b', 30, 100.0 + self.proxy.STORE_PAUSE + 1), 0, 'asked again later')
+
+    def test_without_a_database_nothing_is_asked(self):
+        with mock.patch.dict(os.environ, {'SUPABASE_URL': '', 'SUPABASE_SERVICE_ROLE_KEY': ''}):
+            self.assertIsNone(self.proxy.storedHit('b', 30, 100.0))
+        self.assertEqual(self.calls, [])
+
+    def test_the_visitor_limit_falls_back_to_memory(self):
+        self.answer.status_code = 404
+        codes = [self.proxy.limited('ip', '8.8.8.8', 1000.0, 3) for _ in range(4)]
+        self.assertEqual(codes[:3], [0, 0, 0])
+        self.assertGreater(codes[3], 0)
 
 
 class PickTests(unittest.TestCase):
