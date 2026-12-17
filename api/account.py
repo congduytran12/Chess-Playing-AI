@@ -48,12 +48,21 @@ MAX_MISTAKES_READ = 1000  # a player's mistakes looked through for those to prac
 MISTAKE_SCORE_CAP = 10  # pawns; scores are kept within +-this (game/mistakes.py SCORE_CAP)
 FEN_PATTERN = re.compile(r'^[1-8pnbrqkPNBRQK]{1,8}(/[1-8pnbrqkPNBRQK]{1,8}){7} [wb] (-|K?Q?k?q?) (-|[a-h][36])'
                          r'( \d{1,3} \d{1,4})?$')
-CORS_HEADERS = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Cache-Control': 'no-store',
-}
+# Pages that may call this API from a browser: the game's own site (the game calls its own origin, which needs no
+# CORS at all) and a local server. ALLOWED_ORIGINS (comma separated) replaces the site's address, e.g. for a custom
+# domain. The desktop game calls with `requests`, which doesn't use CORS.
+ALLOWED_ORIGINS = frozenset(o.strip().rstrip('/') for o in
+                            os.environ.get('ALLOWED_ORIGINS', 'https://chess-playing-ai.vercel.app').split(',') if o.strip())
+LOCAL_ORIGIN = re.compile(r'^http://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?\Z')
+
+
+def corsHeaders(origin):
+    """The response headers for a request from this Origin: no Allow-Origin for a page that isn't allowed."""
+    headers = {'Cache-Control': 'no-store', 'Vary': 'Origin'}
+    if isinstance(origin, str) and (origin in ALLOWED_ORIGINS or LOCAL_ORIGIN.match(origin)):
+        headers.update({'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS',
+                        'Access-Control-Allow-Headers': 'Content-Type'})
+    return headers
 
 
 class ApiError(Exception):
@@ -549,23 +558,30 @@ ACTIONS = {
 }
 
 
+@app.after_request
+def addHeaders(response):
+    for name, value in corsHeaders(request.headers.get('Origin')).items():
+        response.headers[name] = value
+    return response
+
+
 @app.route('/api/account', methods=['POST', 'OPTIONS'])
 def account():
     if request.method == 'OPTIONS':
-        return '', 204, CORS_HEADERS
+        return '', 204
     if not SUPABASE_URL or not SERVICE_KEY:
-        return jsonify({'error': 'Accounts are not set up on this server'}), 503, CORS_HEADERS
+        return jsonify({'error': 'Accounts are not set up on this server'}), 503
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or data.get('action') not in ACTIONS:
-        return jsonify({'error': 'Unknown action'}), 400, CORS_HEADERS
+        return jsonify({'error': 'Unknown action'}), 400
     try:
-        return jsonify(ACTIONS[data['action']](data)), 200, CORS_HEADERS
+        return jsonify(ACTIONS[data['action']](data)), 200
     except ApiError as e:
-        return jsonify({'error': e.message}), e.status, CORS_HEADERS
+        return jsonify({'error': e.message}), e.status
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
         # Supabase answered with something of another shape than expected (not JSON, a field or row missing)
         print(f"[account] {data['action']}: unexpected answer from the account service: {e!r}")
-        return jsonify({'error': 'The account service sent an unexpected answer'}), 502, CORS_HEADERS
+        return jsonify({'error': 'The account service sent an unexpected answer'}), 502
 
 
 # Vercel's Python runtime serves the Flask 'app'

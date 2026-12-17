@@ -35,7 +35,9 @@ MARKS = ("??", "?", "?!")
 LANGUAGES = ("en", "vi")  # the languages the coach answers in (game/llm.py LANGUAGES)
 MAX_HISTORY = 12  # moves before the explained one
 MAX_NUMBER = 1000000
-# a request limit per visitor, best effort: it is kept in memory, so every serverless instance counts on its own.
+# a request limit per visitor. The counters live in the Supabase table rate_limits (supabase/schema.sql), so every
+# serverless instance shares them; while that isn't available they are kept in memory, best effort, where every
+# instance counts on its own.
 # Explaining single moves is a request each, so the limit is roomier than a game summary alone would need
 LIMIT_REQUESTS = 30
 LIMIT_SECONDS = 600
@@ -44,6 +46,9 @@ LIMIT_SECONDS = 600
 PREMIUM_LIMIT_REQUESTS = 120
 visits = {}
 visitsLock = threading.Lock()
+STORE_TIMEOUT = 3  # seconds to wait for the shared counters
+STORE_PAUSE = 60  # after a failure the shared counters aren't asked again for this long (the memory ones serve)
+storeDownUntil = [0.0]
 # who a Premium access token belongs to, remembered for a while so a hint doesn't wait on the account service each
 # time: sha256 of the token -> (checked at, the player's id, or None when it isn't a Premium player's)
 PREMIUM_CACHE_SECONDS = 600
@@ -230,6 +235,36 @@ def tooMany(visitor, now, limit=LIMIT_REQUESTS):
         return 0
 
 
+def storedHit(bucket, limit, now):
+    """Counts one request of a bucket in the shared counters (Supabase rate_limit_hit): 0 when it is within the limit,
+    else the seconds until the next window. None when the shared counters can't answer (not configured, function
+    missing, service down), so the caller counts in memory instead."""
+    url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key or now < storeDownUntil[0]:
+        return None
+    try:
+        res = requests.post(url + "/rest/v1/rpc/rate_limit_hit",
+                            headers={"apikey": key, "Authorization": "Bearer " + key, "Content-Type": "application/json"},
+                            json={"p_bucket": bucket, "p_window_seconds": LIMIT_SECONDS, "p_limit": limit},
+                            timeout=STORE_TIMEOUT)
+        wait = res.json() if res.status_code == 200 else None
+    except (requests.exceptions.RequestException, ValueError):
+        wait = None
+    if isinstance(wait, bool) or not isinstance(wait, int) or not 0 <= wait <= LIMIT_SECONDS:
+        storeDownUntil[0] = now + STORE_PAUSE
+        return None
+    return wait
+
+
+def limited(kind, who, now, limit):
+    """0 when who (kind: "ip" or "premium") may ask now, counting the request, else the seconds to wait."""
+    # the shared counters hold a hash, not the visitor's address
+    bucket = "llm:%s:%s" % (kind, hashlib.sha256(who.encode("utf-8")).hexdigest()[:32])
+    wait = storedHit(bucket, limit, now)
+    return tooMany(kind + ":" + who, now, limit) if wait is None else wait
+
+
 def _parseTime(value):
     """A timestamp from the database (ISO 8601, any number of digits after the second's point), or None."""
     if not isinstance(value, str) or not value:
@@ -292,11 +327,34 @@ def visitorOf(req):
     return forwarded.split(",")[0].strip() or req.remote_addr or "?"
 
 
+# Pages that may call this API from a browser: the game's own site (the game calls its own origin, which needs no
+# CORS at all) and a local server. ALLOWED_ORIGINS (comma separated) replaces the site's address, e.g. for a custom
+# domain. The desktop game calls with `requests`, which doesn't use CORS.
+ALLOWED_ORIGINS = frozenset(o.strip().rstrip("/") for o in
+                            os.environ.get("ALLOWED_ORIGINS", "https://chess-playing-ai.vercel.app").split(",") if o.strip())
+LOCAL_ORIGIN = re.compile(r"^http://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?\Z")
+
+
+def corsHeaders(origin):
+    """The CORS headers for a request from this Origin: none but Vary for a page that isn't allowed."""
+    headers = {"Vary": "Origin"}
+    if isinstance(origin, str) and (origin in ALLOWED_ORIGINS or LOCAL_ORIGIN.match(origin)):
+        headers.update({"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST, OPTIONS",
+                        "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400"})
+    return headers
+
+
+@app.after_request
+def addCors(response):
+    for name, value in corsHeaders(request.headers.get("Origin")).items():
+        response.headers[name] = value
+    return response
+
+
 @app.route("/api/llm", methods=["POST", "OPTIONS"])
 def coach():
     if request.method == "OPTIONS":
-        return "", 204, {"Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type",
-                         "Access-Control-Max-Age": "86400"}
+        return "", 204
     payload = request.get_json(silent=True)
     checked = checkedRequest(payload) if isinstance(payload, dict) else None
     if checked is None:
@@ -307,7 +365,10 @@ def coach():
         return jsonify(error="Browser coaching is not configured"), 503
     now = time.time()
     player = premiumPlayer(payload.get("token"), now)
-    wait = tooMany("premium:" + player, now, PREMIUM_LIMIT_REQUESTS) if player else tooMany(visitorOf(request), now)
+    if player:
+        wait = limited("premium", player, now, PREMIUM_LIMIT_REQUESTS)
+    else:
+        wait = limited("ip", visitorOf(request), now, LIMIT_REQUESTS)
     if wait:
         return jsonify(error="Too many coaching requests, try again later"), 429, {"Retry-After": str(wait)}
     prompt = coach_module.prompt_for(kind, data, lang)
