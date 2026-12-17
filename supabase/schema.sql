@@ -117,7 +117,47 @@ $$;
 
 revoke execute on function public.apply_rated_game(text, uuid, uuid, numeric) from public, anon, authenticated;
 
+-- request counters of api/llm.py's rate limit, shared by every serverless instance (fixed windows)
+-- rate_limit_hit counts one request of a bucket and returns 0 when it is within p_limit for the current window of
+-- p_window_seconds, else the seconds until the next window; the Python side falls back to a counter in memory
+-- while this function isn't there
+create table if not exists public.rate_limits (
+    bucket text not null,
+    window_start bigint not null,
+    hits integer not null default 0,
+    primary key (bucket, window_start)
+);
+
+drop function if exists public.rate_limit_hit(text, integer, integer);
+create or replace function public.rate_limit_hit(p_bucket text, p_window_seconds integer, p_limit integer)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare
+    now_s bigint := floor(extract(epoch from now()));
+    window_s bigint;
+    used integer;
+begin
+    if p_window_seconds < 1 then
+        raise exception 'p_window_seconds must be at least 1';
+    end if;
+    window_s := (now_s / p_window_seconds) * p_window_seconds;
+    insert into public.rate_limits as r (bucket, window_start, hits) values (p_bucket, window_s, 1)
+    on conflict (bucket, window_start) do update set hits = r.hits + 1
+    returning r.hits into used;
+    if random() < 0.01 then  -- now and then forget the windows of past days
+        delete from public.rate_limits where window_start < now_s - 86400;
+    end if;
+    if used > p_limit then
+        return greatest(1, (window_s + p_window_seconds - now_s)::integer);
+    end if;
+    return 0;
+end;
+$$;
+
+revoke execute on function public.rate_limit_hit(text, integer, integer) from public, anon, authenticated;
+
 alter table public.profiles enable row level security;
 alter table public.games enable row level security;
 alter table public.online_reports enable row level security;
 alter table public.mistakes enable row level security;
+alter table public.rate_limits enable row level security;
