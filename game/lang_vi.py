@@ -109,7 +109,7 @@ EXACT = {
     "Click the board to see the final position": "Nhấp vào bàn cờ để xem thế cờ cuối",
     "Tap the board to see the final position": "Chạm vào bàn cờ để xem thế cờ cuối",
     # accounts
-    "Sign in": "Đăng nhập", "Create an account": "Tạo tài khoản", "My games": "Ván của tôi",
+    "Create an account": "Tạo tài khoản", "My games": "Ván của tôi",
     "Leaderboard": "Bảng xếp hạng", "Reset your password": "Đặt lại mật khẩu", "Choose a new password": "Chọn mật khẩu mới",
     "Enter your account's email, and we'll send you a link to choose a new password.":
         "Nhập email của tài khoản, chúng tôi sẽ gửi liên kết để chọn mật khẩu mới.",
@@ -306,7 +306,6 @@ EXACT = {
     "Check and promotion": "Chiếu và phong cấp", "Check": "Chiếu",
     "When your king is attacked, move it, block the attack or take the attacker. The king's square turns red, and only moves that get out of check are allowed.":
         "Khi vua bạn bị tấn công, hãy di chuyển vua, chặn đường tấn công hoặc bắt quân đang tấn công. Ô của vua chuyển sang đỏ, và chỉ các nước thoát khỏi chiếu mới được đi.",
-    "Promotion": "Phong cấp",
     "A pawn that reaches the far side becomes a queen, rook, bishop or knight. Pick one from the pieces shown over the square, or click elsewhere to take the move back.":
         "Tốt đi tới cuối bàn cờ sẽ thành hậu, xe, tượng hoặc mã. Chọn một quân trong các quân hiện trên ô, hoặc nhấp chỗ khác để rút lại nước đi.",
     "Special moves": "Nước đi đặc biệt", "Castling": "Nhập thành",
@@ -416,7 +415,6 @@ EXACT = {
         "nhập, Nước sai của bạn trong danh sách Chế độ đưa lại các nước sai của ván gần nhất, và với Premium là của "
         "mọi ván.",
     # puzzles and the game's own messages
-    "Opponent": "Đối thủ",
     "Saving isn't available here": "Không lưu được ở đây", "Save cancelled": "Đã hủy lưu",
     "Loading isn't available here": "Không mở được ở đây", "Load cancelled": "Đã hủy mở",
 }
