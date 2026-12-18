@@ -1,5 +1,7 @@
 # Chess
 
+[![tests](https://github.com/congduytran12/Chess-Playing-AI/actions/workflows/tests.yml/badge.svg)](https://github.com/congduytran12/Chess-Playing-AI/actions/workflows/tests.yml) [![lint](https://github.com/congduytran12/Chess-Playing-AI/actions/workflows/lint.yml/badge.svg)](https://github.com/congduytran12/Chess-Playing-AI/actions/workflows/lint.yml)
+
 A chess game written in Python with Pygame. You can play against the computer (Stockfish), against a friend on the same screen, or online with a room code. It runs on the desktop and in the browser (Python compiled to WebAssembly with pygbag).
 
 ## Features
