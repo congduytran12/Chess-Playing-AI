@@ -12,7 +12,7 @@ Run the desktop game from inside `game/` (assets load by relative path, and modu
 
 ```bash
 cd game
-pip install -r requirements.txt   # pygame==2.1.2, pygbag
+pip install -r requirements.txt   # pygame (2.1.2 or newer), pygbag
 python main.py
 ```
 
