@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest import mock
 
-import support
+import support  # noqa: F401  (sets the test environment)
 
 import llm
 from llm import _content_text

@@ -6,7 +6,7 @@ import re
 import subprocess
 import unittest
 
-import support
+import support  # noqa: F401  (sets the test environment)
 import chessAi
 import stockfish
 from engine import GameState
