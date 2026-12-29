@@ -152,7 +152,7 @@ The browser version is built with [pygbag](https://github.com/pygame-web/pygbag)
 npm run build
 ```
 
-The output goes to `game/build/web`. The build also downloads the Stockfish engines (stockfish.js and the hint engines) into `game/build/web/stockfish/`. Hints only run threads where the page is cross-origin isolated: a host other than Vercel needs the `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` headers from `vercel.json`.
+The output goes to `game/build/web`. The build also gives the page a loading screen (`tools/loading_screen.py`: a card with a bar that moves and the seconds so far, in Vietnamese or English as the browser is set; the page is not told how much is left, so it shows no percentage) and downloads the Stockfish engines (stockfish.js and the hint engines) into `game/build/web/stockfish/`. Hints only run threads where the page is cross-origin isolated: a host other than Vercel needs the `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` headers from `vercel.json`.
 
 Stockfish and stockfish.js are licensed under the GNU GPL v3; the build copies the license next to them (`stockfish/Copying.txt`).
 
